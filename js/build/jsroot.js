@@ -1,4 +1,4 @@
-// https://root.cern/js/ v7.10.0
+// https://root.cern/js/ v7.10.99
 (function (global, factory) {
 typeof exports === 'object' && typeof module !== 'undefined' ? factory(exports) :
 typeof define === 'function' && define.amd ? define(['exports'], factory) :
@@ -10,11 +10,11 @@ var _documentCurrentScript = typeof document !== 'undefined' ? document.currentS
 
 /** @summary version id
   * @desc For the JSROOT release the string in format 'major.minor.patch' like '7.0.0' */
-const version_id = '7.10.0',
+const version_id = 'dev',
 
 /** @summary version date
   * @desc Release date in format day/month/year like '14/04/2022' */
-version_date = '27/10/2025',
+version_date = '7/11/2025',
 
 /** @summary version id and date
   * @desc Produced by concatenation of {@link version_id} and {@link version_date}
@@ -8420,16 +8420,23 @@ function findColor(name) {
 /** @summary Add new color
   * @param {string} rgb - color name or just string with rgb value
   * @param {array} [lst] - optional colors list, to which add colors
+  * @param {array} [lst] - optional colors list, to which add colors
   * @return {number} index of new color
   * @private */
-function addColor(rgb, lst) {
+function addColor(rgb, lst, indx) {
    if (!lst)
       lst = gbl_colors_list;
 
    if ((rgb[0] === '#') && (isNodeJs() || (isBatchMode() && settings.ApproxTextSize)))
       rgb = color(rgb).formatRgb();
 
-   const indx = lst.indexOf(rgb);
+   if (indx !== undefined) {
+      if (Number.isInteger(indx) && (indx > 0))
+         lst[indx] = rgb;
+      return indx;
+   }
+
+   indx = lst.indexOf(rgb);
    if (indx >= 0)
       return indx;
    lst.push(rgb);
@@ -78702,11 +78709,16 @@ function getColorId(col) {
   * @desc Color can be id or string, but should belong to list of known colors
   * For higher color numbers TColor::GetColor(r,g,b) will be invoked to ensure color is exists
   * @private */
-function getColorExec(col, method) {
+function getColorExec(col, method, extra_arg) {
    const d = getColorId(col);
 
    if (d.id < 0)
       return '';
+
+   if (!extra_arg)
+      extra_arg = '';
+   else
+      extra_arg += ',';
 
    // for higher color numbers ensure that such color exists
    if (d.id >= 50) {
@@ -78714,7 +78726,7 @@ function getColorExec(col, method) {
       d.id = `TColor::GetColor(${c.r},${c.g},${c.b})`;
    }
 
-   return `exec:${method}(${d.id})`;
+   return `exec:${method}(${extra_arg}${d.id})`;
 }
 
 /** @summary Change object member in the painter
@@ -81558,7 +81570,7 @@ class TAxisPainter extends ObjectPainter {
 
    /** @summary Draw axis labels
      * @return {Promise} with array label size and max width */
-   async drawLabels(axis_g, axis, w, h, handle, side, labelsFont, labeloffset, tickSize, ticksPlusMinus, max_text_width, frame_ygap) {
+   async drawLabels(axis_g, axis, w, h, handle, labelsside, labelsFont, labeloffset, tickSize, ticksPlusMinus, max_text_width, frame_ygap) {
       const center_lbls = this.isCenteredLabels(),
             label_g = [axis_g.append('svg:g').attr('class', 'axis_labels')],
             lbl_pos = handle.lbl_pos || handle.major,
@@ -81630,13 +81642,8 @@ class TAxisPainter extends ObjectPainter {
          }
       }
 
-      let pr = Promise.resolve();
-
-      for (let lcnt = 0; lcnt < label_g.length; ++lcnt) {
-         if (lcnt > 0)
-            side = -side;
-
-         pr = pr.then(() => this.startTextDrawingAsync(labelsFont, 'font', label_g[lcnt])).then(() => {
+      const draw_labels = (lcnt, side) => {
+         return this.startTextDrawingAsync(labelsFont, 'font', label_g[lcnt]).then(() => {
             let lastpos = 0;
             const fix_coord = this.vertical ? -labeloffset * side : labeloffset * side + ticksPlusMinus * tickSize;
 
@@ -81682,7 +81689,8 @@ class TAxisPainter extends ObjectPainter {
                if (this.vertical) {
                   arg.x = fix_coord;
                   arg.y = pos;
-                  arg.align = rotate_lbls ? (this.optionLeft || this.reverseAlign ? 23 : 21) : (this.optionLeft || this.reverseAlign ? 12 : 32);
+                  const flag = this.optionLeft || this.reverseAlign || (side < 0);
+                  arg.align = rotate_lbls ? (flag ? 23 : 21) : (flag ? 12 : 32);
                   if (this.cutLabels()) {
                      const gap = labelsFont.size * (rotate_lbls ? 1.5 : 0.6);
                      if ((pos < gap) || (pos > h - gap))
@@ -81752,14 +81760,16 @@ class TAxisPainter extends ObjectPainter {
                });
             }
 
-            if ((lcnt > 1) && applied_scale)
+            if ((lcnt > 0) && applied_scale)
                this.scaleTextDrawing(applied_scale, label_g[lcnt]);
 
             return this.finishTextDrawing(label_g[lcnt], true);
          });
-      }
+      };
 
-      return pr.then(() => {
+      return draw_labels(0, labelsside).then(() => {
+         return label_g.length < 2 ? true : draw_labels(1, -labelsside);
+      }).then(() => {
          this._maxlbllen = maxtextlen; // for internal use in palette painter
 
          if (lbl_tilt) {
@@ -84535,6 +84545,11 @@ class TFramePainter extends FrameInteractive {
             this.fillatt.setSolidColor('white');
          else if ((pad?.fFillStyle === 4000) && !this.fillatt.empty()) // special case of transpad.C macro, which set transparent pad
             this.fillatt.setOpacity(0);
+
+         if (pad && (pad.fFrameBorderMode || (pad.fFrameBorderSize !== 1))) {
+            this.#border_mode = pad.fFrameBorderMode;
+            this.#border_size = pad.fFrameBorderSize;
+         }
       }
 
       if (!tframe && (pad?.fFrameLineColor !== undefined))
@@ -90044,6 +90059,10 @@ class TPadPainter extends ObjectPainter {
       padOpt('GRIDX', p => { p.fGridx = 1; });
       padOpt('GRIDY', p => { p.fGridy = 1; });
       padOpt('GRID', p => { p.fGridx = p.fGridy = 1; });
+      padOpt('TICKX2', p => { p.fTickx = 2; });
+      padOpt('TICKY2', p => { p.fTicky = 2; });
+      padOpt('TICKZ2', p => { p.fTickz = 2; });
+      padOpt('TICK2', p => { p.fTickx = p.fTicky = 2; });
       padOpt('TICKX', p => { p.fTickx = 1; });
       padOpt('TICKY', p => { p.fTicky = 1; });
       padOpt('TICKZ', p => { p.fTickz = 1; });
@@ -92937,9 +92956,58 @@ class TPavePainter extends ObjectPainter {
 
 } // class TPavePainter
 
+
+/** @summary Draw object title
+    * @return {Promise} with painter */
+async function drawObjectTitle(painter, first_time, is_enabled, is_draw) {
+   if (!is_enabled)
+      return painter;
+
+   const st = gStyle,
+         obj = painter.getObject(),
+         pp = painter.getPadPainter(),
+         draw_title = is_draw && (st.fOptTitle > 0);
+
+   if (first_time) {
+      let pt = pp.findInPrimitives(kTitle, clTPaveText);
+      if (pt) {
+         pt.Clear();
+         if (draw_title)
+            pt.AddText(obj.fTitle);
+         return painter;
+      }
+
+      pt = create$1(clTPaveText);
+      Object.assign(pt, {
+         fName: kTitle, fOption: 'blNDC', fFillColor: st.fTitleColor, fFillStyle: st.fTitleStyle, fBorderSize: st.fTitleBorderSize,
+         fTextFont: st.fTitleFont, fTextSize: st.fTitleFontSize, fTextColor: st.fTitleTextColor, fTextAlign: 22
+      });
+
+      if (draw_title)
+         pt.AddText(obj.fTitle);
+
+      return TPavePainter.draw(pp, pt, kPosTitle).then(p => {
+         p?.setSecondaryId(painter, kTitle);
+         return painter;
+      });
+   }
+
+   const tpainter = pp?.findPainterFor(null, kTitle, clTPaveText),
+         pt = tpainter?.getObject();
+
+   if (!tpainter || !pt)
+      return painter;
+
+   pt.Clear();
+   if (draw_title)
+      pt.AddText(obj.fTitle);
+   return tpainter.redraw().then(() => painter);
+}
+
 var TPavePainter$1 = /*#__PURE__*/Object.freeze({
 __proto__: null,
 TPavePainter: TPavePainter,
+drawObjectTitle: drawObjectTitle,
 kPosTitle: kPosTitle
 });
 
@@ -93203,6 +93271,14 @@ class THistDrawOptions {
          pad.fGridx = 1;
       if (d.check('GRIDY') && pad)
          pad.fGridy = 1;
+      if (d.check('TICKXY2') && pad)
+         pad.fTickx = pad.fTicky = 2;
+      if (d.check('TICKX2') && pad)
+         pad.fTickx = 2;
+      if (d.check('TICKY2') && pad)
+         pad.fTicky = 2;
+      if (d.check('TICKZ2') && pad)
+         pad.fTickz = 2;
       if (d.check('TICKXY') && pad)
          pad.fTickx = pad.fTicky = 1;
       if (d.check('TICKX') && pad)
@@ -93781,11 +93857,17 @@ class THistDrawOptions {
             res += '_GRIDX';
          if (pad.fGridy)
             res += '_GRIDY';
-         if (pad.fTickx)
+         if (pad.fTickx === 2)
+            res += '_TICKX2';
+         else if (pad.fTickx)
             res += '_TICKX';
-         if (pad.fTicky)
+         if (pad.fTicky === 2)
+            res += '_TICKY2';
+         else if (pad.fTicky)
             res += '_TICKY';
-         if (pad.fTickz)
+         if (pad.fTickz === 2)
+            res += '_TICKZ2';
+         else if (pad.fTickz)
             res += '_TICKZ';
       }
 
@@ -94088,9 +94170,6 @@ class THistPainter extends ObjectPainter {
    /** @summary Returns true if histogram drawn instead of TF1/TF2 object */
    isTF1() { return false; }
 
-   /** @summary Returns true if TH1K */
-   isTH1K() { return this.matchObjectType('TH1K'); }
-
    /** @summary Returns true if TH2Poly */
    isTH2Poly() {
       return this.matchObjectType(/^TH2Poly/) || this.matchObjectType(/^TProfile2Poly/);
@@ -94359,10 +94438,7 @@ class THistPainter extends ObjectPainter {
 
          if (this.isTProfile())
             histo.fBinEntries = obj.fBinEntries;
-         else if (this.isTH1K()) {
-            histo.fNIn = obj.fNIn;
-            histo.fReady = 0;
-         } else if (this.isTH2Poly())
+         else if (this.isTH2Poly())
             histo.fBins = obj.fBins;
 
          // remove old functions, update existing, prepare to draw new one
@@ -94591,64 +94667,15 @@ class THistPainter extends ObjectPainter {
 
    /** @summary Only redraw histogram title
      * @return {Promise} with painter */
-   async updateHistTitle() {
-      const o = this.getOptions();
-
-      // case when histogram drawn over other histogram (same option)
-      if (!this.isMainPainter() || o.Same || (o.Axis > 0))
-         return this;
-
-      const tpainter = this.getPadPainter()?.findPainterFor(null, kTitle, clTPaveText),
-            pt = tpainter?.getObject();
-
-      if (!tpainter || !pt)
-         return this;
-
-      const histo = this.getHisto(),
-            draw_title = !histo.TestBit(kNoTitle$1) && (gStyle.fOptTitle > 0);
-
-      pt.Clear();
-      if (draw_title)
-         pt.AddText(histo.fTitle);
-      return tpainter.redraw().then(() => this);
+   async updateHistTitle(first_time) {
+      const o = this.getOptions(),
+            histo = this.getHisto();
+      return drawObjectTitle(this, first_time, this.isMainPainter() && !o.Same && (o.Axis <= 0), !histo.TestBit(kNoTitle$1));
    }
 
    /** @summary Draw histogram title
      * @return {Promise} with painter */
-   async drawHistTitle() {
-      const o = this.getOptions();
-
-      // case when histogram drawn over other histogram (same option)
-      if (!this.isMainPainter() || o.Same || (o.Axis > 0))
-         return this;
-
-      const histo = this.getHisto(), st = gStyle,
-            draw_title = !histo.TestBit(kNoTitle$1) && (st.fOptTitle > 0),
-            pp = this.getPadPainter();
-
-      let pt = pp.findInPrimitives(kTitle, clTPaveText);
-
-      if (pt) {
-         pt.Clear();
-         if (draw_title)
-            pt.AddText(histo.fTitle);
-         return this;
-      }
-
-      pt = create$1(clTPaveText);
-      Object.assign(pt, {
-         fName: kTitle, fOption: 'blNDC', fFillColor: st.fTitleColor, fFillStyle: st.fTitleStyle, fBorderSize: st.fTitleBorderSize,
-         fTextFont: st.fTitleFont, fTextSize: st.fTitleFontSize, fTextColor: st.fTitleTextColor, fTextAlign: 22
-      });
-
-      if (draw_title)
-         pt.AddText(histo.fTitle);
-
-      return TPavePainter.draw(pp, pt, kPosTitle).then(p => {
-         p?.setSecondaryId(this, kTitle);
-         return this;
-      });
-   }
+   async drawHistTitle() { return this.updateHistTitle(true); }
 
    /** @summary Live change and update of title drawing
      * @desc Used from the GED */
@@ -102270,7 +102297,8 @@ function getTF1Value(func, x, skip_eval = undefined) {
 }
 
 const PadDrawOptions = ['LOGXY', 'LOGX', 'LOGY', 'LOGZ', 'LOGV', 'LOG', 'LOG2X', 'LOG2Y', 'LOG2',
-                        'LNX', 'LNY', 'LN', 'GRIDXY', 'GRIDX', 'GRIDY', 'TICKXY', 'TICKX', 'TICKY', 'TICKZ', 'FB', 'GRAYSCALE'];
+                        'LNX', 'LNY', 'LN', 'GRIDXY', 'GRIDX', 'GRIDY',
+                        'TICKXY2', 'TICKX2', 'TICKY2', 'TICKXY', 'TICKX', 'TICKY', 'TICKZ', 'FB', 'GRAYSCALE'];
 
 /**
  * @summary Painter for TH1 classes
@@ -102304,30 +102332,12 @@ let TH1Painter$2 = class TH1Painter extends THistPainter {
       return histo;
    }
 
-   /** @summary Convert TH1K into normal binned histogram */
-   convertTH1K() {
-      const histo = this.getObject();
-      if (histo.fReady)
-         return;
-
-      const arr = histo.fArray, entries = histo.fEntries; // array of values
-      histo.fNcells = histo.fXaxis.fNbins + 2;
-      histo.fArray = new Float64Array(histo.fNcells).fill(0);
-      for (let n = 0; n < histo.fNIn; ++n)
-         histo.Fill(arr[n]);
-      histo.fReady = 1;
-      histo.fEntries = entries;
-   }
-
    /** @summary Scan content of 1-D histogram
      * @desc Detect min/max values for x and y axis
      * @param {boolean} when_axis_changed - true when zooming was changed, some checks may be skipped */
    scanContent(when_axis_changed) {
       if (when_axis_changed && !this.nbinsx)
          when_axis_changed = false;
-
-      if (this.isTH1K())
-         this.convertTH1K();
 
       const histo = this.getHisto(),
             o = this.getOptions();
@@ -163150,7 +163160,7 @@ const drawFuncs = { lst: [
    { name: clTEllipse, icon: 'img_graph', draw: () => import_more().then(h => h.drawEllipse), direct: true },
    { name: 'TArc', sameas: clTEllipse },
    { name: 'TCrown', sameas: clTEllipse },
-   { name: 'TPie', icon: 'img_graph', draw: () => import_more().then(h => h.drawPie), direct: true },
+   { name: 'TPie', icon: 'img_graph', class: () => Promise.resolve().then(function () { return TPiePainter$1; }).then(h => h.TPiePainter), opt: ';3D' },
    { name: 'TPieSlice', icon: 'img_graph', dummy: true },
    { name: 'TExec', icon: 'img_graph', dummy: true },
    { name: clTLine, icon: 'img_graph', class: () => Promise.resolve().then(function () { return TLinePainter$1; }).then(h => h.TLinePainter) },
@@ -168172,6 +168182,7 @@ keysHierarchy: keysHierarchy,
 listHierarchy: listHierarchy,
 markAsStreamerInfo: markAsStreamerInfo,
 objectHierarchy: objectHierarchy,
+parseAsArray: parseAsArray,
 taskHierarchy: taskHierarchy
 });
 
@@ -168399,6 +168410,20 @@ function readStyleFromURL(url) {
 
    gStyle.fStatFormat = d.get('statfmt', gStyle.fStatFormat);
    gStyle.fFitFormat = d.get('fitfmt', gStyle.fFitFormat);
+
+   if (d.has('colors')) {
+      parseAsArray(d.get('colors')).forEach(elem => {
+         if (!isStr(elem))
+            return;
+         const p = elem.indexOf('_');
+         if (p < 0)
+            return;
+         const id = parseInt(elem.slice(0, p)),
+               col = elem.slice(p + 1);
+         if (col.match(/^[a-fA-F0-9]+/) && ((col.length === 6) || (col.length === 8)))
+            addColor('#' + col, null, id);
+      });
+   }
 }
 
 
@@ -168595,47 +168620,6 @@ function drawEllipse() {
    };
 }
 
-/** @summary Draw TPie
-  * @private */
-function drawPie() {
-   const g = this.createG(),
-         pie = this.getObject(),
-         nb = pie.fPieSlices.length,
-         xc = this.axisToSvg('x', pie.fX),
-         yc = this.axisToSvg('y', pie.fY),
-         rx = this.axisToSvg('x', pie.fX + pie.fRadius) - xc,
-         ry = this.axisToSvg('y', pie.fY + pie.fRadius) - yc;
-
-   makeTranslate(g, xc, yc);
-
-   // Draw the slices
-   let total = 0,
-       af = (pie.fAngularOffset * Math.PI) / 180,
-       x1 = Math.round(rx * Math.cos(af)),
-       y1 = Math.round(ry * Math.sin(af));
-
-   for (let n = 0; n < nb; n++)
-      total += pie.fPieSlices[n].fValue;
-
-   for (let n = 0; n < nb; n++) {
-      const slice = pie.fPieSlices[n];
-
-      this.createAttLine({ attr: slice });
-      this.createAttFill({ attr: slice });
-
-      af += slice.fValue / total * 2 * Math.PI;
-      const x2 = Math.round(rx * Math.cos(af)),
-            y2 = Math.round(ry * Math.sin(af));
-
-      g.append('svg:path')
-       .attr('d', `M0,0L${x1},${y1}A${rx},${ry},0,0,0,${x2},${y2}z`)
-       .call(this.lineatt.func)
-       .call(this.fillatt.func);
-      x1 = x2;
-      y1 = y2;
-   }
-}
-
 /** @summary Draw TMarker
   * @private */
 function drawMarker$1() {
@@ -168771,7 +168755,6 @@ __proto__: null,
 drawEllipse: drawEllipse,
 drawJSImage: drawJSImage,
 drawMarker: drawMarker$1,
-drawPie: drawPie,
 drawPolyMarker: drawPolyMarker
 });
 
@@ -172580,9 +172563,15 @@ class TGraphPolarPainter extends ObjectPainter {
       return true;
    }
 
+   /** @summary Draw TGraphPolar title */
+   async drawTitle(first_time) {
+      return drawObjectTitle(this, first_time, this._draw_axis, !this.getObject()?.TestBit(kNoTitle));
+   }
+
    /** @summary Redraw TGraphPolar */
-   redraw() {
-      return this.drawGraphPolar().then(() => this.updateTitle());
+   async redraw() {
+      return this.drawGraphPolar()
+                  .then(() => this.drawTitle());
    }
 
    /** @summary Drawing TGraphPolar */
@@ -172765,64 +172754,6 @@ class TGraphPolarPainter extends ObjectPainter {
       return res;
    }
 
-   /** @summary Only redraw histogram title
-     * @return {Promise} with painter */
-   async updateTitle() {
-      // case when histogram drawn over other histogram (same option)
-      if (!this._draw_axis)
-         return this;
-
-      const tpainter = this.getPadPainter()?.findPainterFor(null, kTitle, clTPaveText),
-            pt = tpainter?.getObject();
-
-      if (!tpainter || !pt)
-         return this;
-
-      const gr = this.getObject(),
-            draw_title = !gr.TestBit(kNoTitle) && (gStyle.fOptTitle > 0);
-
-      pt.Clear();
-      if (draw_title)
-         pt.AddText(gr.fTitle);
-      return tpainter.redraw().then(() => this);
-   }
-
-
-   /** @summary Draw histogram title
-     * @return {Promise} with painter */
-   async drawTitle() {
-      // case when histogram drawn over other histogram (same option)
-      if (!this._draw_axis)
-         return this;
-
-      const gr = this.getObject(),
-            st = gStyle,
-            draw_title = !gr.TestBit(kNoTitle) && (st.fOptTitle > 0),
-            pp = this.getPadPainter();
-
-      let pt = pp.findInPrimitives(kTitle, clTPaveText);
-
-      if (pt) {
-         pt.Clear();
-         if (draw_title)
-            pt.AddText(gr.fTitle);
-         return this;
-      }
-
-      pt = create$1(clTPaveText);
-      Object.assign(pt, {
-         fName: kTitle, fFillColor: st.fTitleColor, fFillStyle: st.fTitleStyle, fBorderSize: st.fTitleBorderSize,
-         fTextFont: st.fTitleFont, fTextSize: st.fTitleFontSize, fTextColor: st.fTitleTextColor, fTextAlign: 22
-      });
-
-      if (draw_title)
-         pt.AddText(gr.fTitle);
-      return TPavePainter.draw(pp, pt, kPosTitle).then(p => {
-         p?.setSecondaryId(this, kTitle);
-         return this;
-      });
-   }
-
    /** @summary Show tooltip */
    showTooltip(hint) {
       let ttcircle = this.getG()?.selectChild('.tooltip_bin');
@@ -172881,7 +172812,7 @@ class TGraphPolarPainter extends ObjectPainter {
          gram_painter?.setSecondaryId(painter, 'polargram');
          painter.addToPadPrimitives();
          return painter.drawGraphPolar();
-      }).then(() => painter.drawTitle());
+      }).then(() => painter.drawTitle(true));
    }
 
 } // class TGraphPolarPainter
@@ -175685,6 +175616,525 @@ TSplinePainter: TSplinePainter
 });
 
 /**
+ * @summary Painter for TBox class
+ * @private
+ */
+
+class TPiePainter extends ObjectPainter {
+
+   #cx; // recent cx
+   #cy; // recent cy
+   #rx; // recent rx
+   #ry; // recent ry
+   #slices; // recent slices
+   #movex; // moving X coordinate
+   #movey; // moving Y coordinate
+   #angle0; // initial angle
+   #offset0; // initial offset
+   #slice; // moving slice
+   #mode; // moving mode
+   #padh; // pad height
+
+   /** @summary Decode options */
+   decodeOptions(opt) {
+      const d = new DrawOptions(opt),
+            o = this.getOptions();
+      o.is3d = d.check('3D');
+      o.lblor = 0;
+      o.sort = 0;
+      o.samecolor = false;
+      o.same = d.check('SAME');
+      if (d.check('SC'))
+         o.samecolor = true; // around
+      if (d.check('T'))
+         o.lblor = 2; // around
+      if (d.check('R'))
+         o.lblor = 1; // along the radius
+      if (d.check('>'))
+         o.sort = 1;
+      if (d.check('<'))
+         o.sort = -1;
+   }
+
+   #findDrawnSlice(x, y) {
+      if ((!x && !y) || !this.#slices || !this.#rx || !this.#ry)
+         return null;
+      let angle = Math.atan2(y / this.#ry, x / this.#rx);
+
+      while (angle < 0.5 * Math.PI)
+         angle += 2 * Math.PI;
+
+      return this.#slices.find(elem => {
+         return ((elem.a1 < angle) && (angle < elem.a2)) ||
+                ((elem.a1 < angle + 2 * Math.PI) && (angle + 2 * Math.PI < elem.a2));
+      });
+   }
+
+   /** @summary start of drag handler
+     * @private */
+   moveStart(x, y) {
+      if ((!x && !y) || !this.#slices || !this.#rx || !this.#ry)
+         return;
+      let angle = Math.atan2(y / this.#ry, x / this.#rx);
+
+      while (angle < 0.5 * Math.PI)
+         angle += 2 * Math.PI;
+
+      const pie = this.getObject(),
+            len = Math.sqrt((x / this.#rx) ** 2 + (y / this.#ry) ** 2),
+            slice = this.#findDrawnSlice(x, y);
+
+      // kind of cursor shown
+      this.#mode = ((len > 0.95) && (x > this.#rx * 0.95) && this.options.is3d) ? 'n-resize' : ((slice && len - slice.offset < 0.7) ? 'grab' : 'w-resize');
+
+      this.#movex = x;
+      this.#movey = y;
+
+      this.getG().style('cursor', this.#mode);
+
+      if (this.#mode === 'grab') {
+         this.#slice = slice.n;
+         this.#angle0 = len;
+         this.#offset0 = pie.fPieSlices[this.#slice].fRadiusOffset;
+      } else if (this.#mode === 'n-resize') {
+         this.#padh = this.getPadPainter().getPadHeight();
+         this.#angle0 = pie.fAngle3D;
+         this.#offset0 = y;
+      } else {
+         this.#angle0 = angle;
+         this.#offset0 = pie.fAngularOffset;
+      }
+   }
+
+   /** @summary drag handler
+     * @private */
+   moveDrag(dx, dy) {
+      this.#movex += dx;
+      this.#movey += dy;
+
+      const pie = this.getObject();
+
+      if (this.#mode === 'grab') {
+         const len = Math.sqrt((this.#movex / this.#rx) ** 2 + (this.#movey / this.#ry) ** 2);
+         pie.fPieSlices[this.#slice].fRadiusOffset = Math.max(0, this.#offset0 + 0.25 * (len - this.#angle0));
+      } else if (this.#mode === 'n-resize')
+         pie.fAngle3D = Math.max(5, Math.min(85, this.#angle0 + (this.#movey - this.#offset0) / this.#padh * 180));
+      else {
+         const angle = Math.atan2(this.#movey / this.#ry, this.#movex / this.#rx);
+         pie.fAngularOffset = this.#offset0 - (angle - this.#angle0) / Math.PI * 180;
+      }
+
+      this.drawPie();
+   }
+
+   /** @summary end of drag handler
+     * @private */
+   moveEnd(not_changed) {
+      if (not_changed)
+         return;
+
+      const pie = this.getObject();
+
+      let exec;
+
+      if (this.#mode === 'grab')
+         exec = `SetEntryRadiusOffset(${this.#slice},${pie.fPieSlices[this.#slice].fRadiusOffset})`;
+      else if (this.#mode === 'n-resize')
+         exec = `SetAngle3D(${pie.fAngle3D})`;
+      else
+         exec = `SetAngularOffset(${pie.fAngularOffset})`;
+
+      if (exec)
+         this.submitCanvExec(exec + ';;Notify();;');
+
+      this.#mode = null;
+
+      this.getG().style('cursor', null);
+   }
+
+   /** @summary Update TPie object */
+   updateObject(obj, opt) {
+      if (!this.matchObjectType(obj))
+         return false;
+
+      this.decodeOptions(opt);
+
+      Object.assign(this.getObject(), obj);
+
+      return true;
+   }
+
+   /** @summary Redraw pie */
+   async drawPie() {
+      const maing = this.createG(),
+            pie = this.getObject(),
+            o = this.getOptions(),
+            pp = this.getPadPainter(),
+            radX = pie.fRadius;
+
+      this.#cx = this.axisToSvg('x', pie.fX);
+      this.#cy = this.axisToSvg('y', pie.fY);
+
+      let radY = radX, pixelHeight = 1;
+
+      if (o.is3d) {
+         radY *= Math.sin(pie.fAngle3D / 180 * Math.PI);
+         pixelHeight = this.axisToSvg('y', pie.fY - pie.fHeight) - this.#cy;
+      }
+
+      maing.style('cursor', this.#mode || null);
+
+      this.createAttText({ attr: pie });
+
+      const rx = this.axisToSvg('x', pie.fX + radX) - this.#cx,
+            ry = this.axisToSvg('y', pie.fY - radY) - this.#cy,
+            dist_to_15pi = a => {
+               while (a < 0.5 * Math.PI)
+                  a += 2 * Math.PI;
+               while (a >= 2.5 * Math.PI)
+                  a -= 2 * Math.PI;
+               return Math.abs(a - 1.5 * Math.PI);
+            };
+
+      makeTranslate(maing, this.#cx, this.#cy);
+
+      // pie.fPieSlices[4].fValue = 100;
+
+      const arr = [];
+      let total = 0, af = -pie.fAngularOffset / 180 * Math.PI;
+      // ensure all angles are positive
+      while (af <= 2 * Math.PI)
+         af += 2 * Math.PI;
+
+      for (let n = 0; n < pie.fPieSlices.length; n++) {
+         const slice = pie.fPieSlices[n],
+               value = slice.fValue;
+         total += value;
+         arr.push({
+            n, value, slice,
+            offset: slice.fRadiusOffset,
+            attline: this.createAttLine(slice),
+            attfill: this.createAttFill(slice)
+         });
+      }
+
+      // sort in increase/decrease order
+      if (o.sort !== 0)
+         arr.sort((v1, v2) => { return o.sort * (v1.value - v2.value); });
+
+      // now assign angles for each slice
+
+      for (let n = 0; n < arr.length; n++) {
+         const entry = arr[n];
+         entry.seq = n;
+         entry.a2 = af;
+         af -= entry.value / total * 2 * Math.PI;
+         entry.a1 = af;
+
+         entry.x1 = Math.round(rx * Math.cos(entry.a1));
+         entry.y1 = Math.round(ry * Math.sin(entry.a1));
+         entry.x2 = Math.round(rx * Math.cos(entry.a2));
+         entry.y2 = Math.round(ry * Math.sin(entry.a2));
+
+         if (entry.offset) {
+            const coef = radX > 0 ? entry.offset / radX : 0.1,
+                  mid_angle = (entry.a1 + entry.a2) / 2;
+            entry.dx = Math.round(rx * coef * Math.cos(mid_angle));
+            entry.dy = Math.round(ry * coef * Math.sin(mid_angle));
+         } else
+            entry.dx = entry.dy = 0;
+      }
+
+      const add_path = (entry, path) => {
+         const elem = maing.append('svg:path')
+                           .attr('d', path)
+                           .call(entry.attline.func)
+                           .call(entry.attfill.func);
+         if (entry.offset)
+            makeTranslate(elem, entry.dx, entry.dy);
+      }, build_pie = (entry, func) => {
+         // use same segments for side and top/bottom curves
+         let a = entry.a1, border = 0;
+         while (border <= entry.a1)
+            border += Math.PI;
+         while (a < entry.a2) {
+            if (border >= entry.a2) {
+               func(a, entry.a2, entry);
+               a = entry.a2;
+            } else {
+               func(a, border, entry);
+               a = border;
+               border += Math.PI;
+            }
+         }
+      }, add_curved_side = (aa1, aa2, entry) => {
+         if (dist_to_15pi((aa1 + aa2) / 2) < 0.5 * Math.PI)
+            return;
+         const xx1 = Math.round(rx * Math.cos(aa1)),
+               yy1 = Math.round(ry * Math.sin(aa1)),
+               xx2 = Math.round(rx * Math.cos(aa2)),
+               yy2 = Math.round(ry * Math.sin(aa2));
+         add_path(entry, `M${xx1},${yy1}a${rx},${ry},0,0,1,${xx2 - xx1},${yy2 - yy1}v${pixelHeight}a${rx},${ry},0,0,0,${xx1 - xx2},${yy1 - yy2}z`);
+      }, add_planar_side = (x, y, entry) => {
+         add_path(entry, `M0,0v${pixelHeight}l${x},${y}v${-pixelHeight}z`);
+      };
+
+      // build main paths for each slice
+
+      for (let indx = 0; indx < arr.length; indx++) {
+         const entry = arr[indx];
+         if (o.is3d) {
+            entry.pie_path = '';
+            build_pie(entry, (aa1, aa2) => {
+               const xx1 = Math.round(rx * Math.cos(aa1)),
+                     yy1 = Math.round(ry * Math.sin(aa1)),
+                     xx2 = Math.round(rx * Math.cos(aa2)),
+                     yy2 = Math.round(ry * Math.sin(aa2));
+               entry.pie_path += `a${rx},${ry},0,0,1,${xx2 - xx1},${yy2 - yy1}`;
+            });
+         } else
+            entry.pie_path = `a${rx},${ry},0,0,1,${entry.x2 - entry.x1},${entry.y2 - entry.y1}`;
+      }
+
+      // code to create 3d effect
+
+      if (o.is3d) {
+         let start_indx = -1, border = Math.PI / 2;
+         for (let indx = 0; indx < arr.length; indx++) {
+            const entry = arr[indx];
+
+            // first add bottom
+            add_path(entry, `M0,${pixelHeight}l${entry.x1},${entry.y1}${entry.pie_path}z`);
+
+            if ((entry.a1 <= 1.5 * Math.PI) && (entry.a2 >= 1.5 * Math.PI))
+               start_indx = indx;
+            else if ((entry.a1 <= 3.5 * Math.PI) && (entry.a2 >= 3.5 * Math.PI)) {
+               start_indx = indx;
+               border = 2.5 * Math.PI;
+            }
+         }
+
+         if (start_indx < 0) {
+            console.error('fail to find start index, use default');
+            start_indx = 0;
+         }
+
+         let indx = start_indx, cnt = arr.length;
+
+         while ((arr[indx].a1 > border) && (cnt-- > 0)) {
+            const entry1 = arr[indx];
+            indx++;
+            if (indx === arr.length) {
+               indx = 0;
+               border += 2 * Math.PI;
+            }
+            const entry2 = arr[indx];
+
+            if (entry1.offset || entry2.offset) {
+               add_planar_side(entry1.x1, entry1.y1, entry1);
+               add_planar_side(entry2.x2, entry2.y2, entry2);
+            }
+            // curved
+            build_pie(entry1, add_curved_side);
+         }
+
+         indx = start_indx;
+
+         while (cnt-- > 0) {
+            const entry1 = arr[indx];
+            indx = (indx === 0) ? arr.length - 1 : indx - 1;
+            const entry2 = arr[indx];
+
+            if (entry1.offset || entry2.offset) {
+               add_planar_side(entry1.x2, entry1.y2, entry1);
+               add_planar_side(entry2.x1, entry2.y1, entry2);
+            }
+
+            build_pie(entry2, add_curved_side);
+         }
+      }
+
+      // add main path
+      for (let indx = 0; indx < arr.length; indx++) {
+         const entry = arr[indx];
+         add_path(entry, `M0,0l${entry.x1},${entry.y1}${entry.pie_path}z`);
+      }
+
+      // at the end draw text
+
+      return this.startTextDrawingAsync(this.textatt.font, this.textatt.getSize(pp), maing).then(() => {
+         for (let indx = 0; indx < arr.length; indx++) {
+            const entry = arr[indx],
+                  slice = entry.slice,
+                  mid_angle = (entry.a1 + entry.a2) / 2,
+                  frac = total ? slice.fValue / total : 0;
+
+            let tmptxt = pie.fLabelFormat;
+            tmptxt = tmptxt.replaceAll('%txt', slice.fTitle);
+            tmptxt = tmptxt.replaceAll('%val', floatToString(slice.fValue, pie.fValueFormat));
+            tmptxt = tmptxt.replaceAll('%frac', floatToString(frac, pie.fFractionFormat));
+            tmptxt = tmptxt.replaceAll('%perc', floatToString(frac * 100, pie.fPercentFormat) + '%');
+
+            const arg = {
+               draw_g: maing,
+               x: entry.dx + rx * (1 + pie.fLabelsOffset) * Math.cos(mid_angle),
+               y: entry.dy + ry * (1 + pie.fLabelsOffset) * Math.sin(mid_angle),
+               latex: 1,
+               align: 22,
+               text: tmptxt
+            };
+
+            if (o.samecolor)
+               arg.color = this.getColor(slice.fFillColor);
+
+            if (o.lblor === 1) {
+               // radial positioning of the labels
+               arg.rotate = Math.atan2(arg.y, arg.x) / Math.PI * 180;
+               if (arg.x > 0)
+                  arg.align = 12;
+               else {
+                  arg.align = 32;
+                  arg.rotate += 180;
+               }
+            } else if (o.lblor === 2) {
+               // in the slice
+               arg.rotate = Math.atan2(entry.y2 - entry.y1, entry.x2 - entry.x1) / Math.PI * 180;
+               if ((arg.rotate > 90) || (arg.rotate < -90)) {
+                  arg.rotate += 180;
+                  arg.align = 21;
+               } else
+                  arg.align = 23;
+            } else if ((arg.x >= 0) && (arg.y >= 0)) {
+               arg.align = 13;
+               if (o.is3d)
+                  arg.y += pixelHeight;
+            } else if ((arg.x > 0) && (arg.y < 0))
+               arg.align = 11;
+            else if ((arg.x < 0) && (arg.y >= 0)) {
+               arg.align = 33;
+               if (o.is3d)
+                  arg.y += pixelHeight;
+            } else if ((arg.x < 0) && (arg.y < 0))
+               arg.align = 31;
+
+            this.drawText(arg);
+         }
+         return this.finishTextDrawing(maing);
+      }).then(() => {
+         this.#rx = rx;
+         this.#ry = ry;
+         this.#slices = arr;
+         return this;
+      });
+   }
+
+   /** @summary Draw TPie title */
+   async drawTitle(first_time) {
+      return drawObjectTitle(this, first_time, !this.options.same, true);
+   }
+
+   /** @summary Redraw TPie object */
+   async redraw() {
+      return this.drawPie().then(() => this.drawTitle()).then(() => {
+         assignContextMenu(this);
+         addMoveHandler(this);
+         return this;
+      });
+   }
+
+   /** @summary Fill specific items */
+   fillContextMenuItems(menu) {
+      const pie = this.getObject();
+      menu.add('Change title', () => menu.input('Enter new title', pie.fTitle).then(t => {
+         pie.fTitle = t;
+         this.interactiveRedraw('pad', `exec:SetTitle("${t}")`);
+      }));
+      menu.add('Angular offset', () => menu.input('Enter new angular offset', pie.fAngularOffset, 'float').then(v => {
+         pie.fAngularOffset = v;
+         this.interactiveRedraw('pad', `exec:SetAngularOffset(${v})`);
+      }));
+      if (this.options.is3d) {
+         menu.add('Angle 3D', () => menu.input('Enter new angle 3D', pie.fAngle3D, 'float', 0, 90).then(v => {
+            pie.fAngle3D = v;
+            this.interactiveRedraw('pad', `exec:SetAngle3D(${v})`);
+         }));
+      }
+
+      if (!menu.getEventPosition())
+         return;
+
+      const svg = this.getPadPainter()?.getPadSvg(),
+            rect = svg.node().getBoundingClientRect(),
+            x = menu.getEventPosition().clientX - rect.left - svg.node().clientLeft,
+            y = menu.getEventPosition().clientY - rect.top - svg.node().clientTop,
+            elem = this.#findDrawnSlice(x - this.#cx, y - this.#cy);
+      if (!elem)
+         return;
+
+      menu.sub(`Slice${elem.n}`);
+
+      menu.add('Title', () => menu.input('Enter new title', elem.slice.fTitle).then(t => {
+         elem.slice.fTitle = t;
+         this.interactiveRedraw('pad', `exec:SetEntryLabel(${elem.n},"${t}")`);
+      }));
+      menu.add('Offset', () => menu.input('Enter new slice offset', elem.slice.fRadiusOffset, 'float', 0, 1).then(v => {
+         elem.slice.fRadiusOffset = v;
+         this.interactiveRedraw('pad', `exec:SetEntryRadiusOffset(${elem.n},${v})`);
+      }));
+
+      menu.sub('Line att');
+      menu.addSizeMenu('width', 1, 10, 1, elem.attline.width, arg => {
+         elem.slice.fLineWidth = arg;
+         this.interactiveRedraw('pad', `exec:SetEntryLineWidth(${elem.n},${arg})`);
+      });
+      if (!elem.attline.nocolor) {
+         menu.addColorMenu('color', elem.attline.color, arg => {
+            elem.slice.fLineColor = getColorId(arg).id;
+            this.interactiveRedraw('pad', getColorExec(arg, 'SetEntryLineColor', elem.n));
+         });
+      }
+      menu.addLineStyleMenu('style', elem.attline.style, id => {
+         elem.slice.fLineStyle = id;
+         this.interactiveRedraw('pad', `exec:SetEntryLineStyle(${elem.n},${id})`);
+      });
+      menu.endsub();
+
+      menu.sub('Fill att');
+      menu.addColorMenu('color', elem.attfill.colorindx, arg => {
+         elem.slice.fFillColor = getColorId(arg).id;
+         this.interactiveRedraw('pad', getColorExec(arg, 'SetEntryFillColor', elem.n));
+      }, elem.attfill.kind);
+      menu.addFillStyleMenu('style', elem.attfill.pattern, elem.attfill.colorindx, id => {
+         elem.slice.fFillStyle = id;
+         this.interactiveRedraw('pad', `exec:SetEntryFillStyle(${elem.n},${id})`);
+      });
+      menu.endsub();
+
+      menu.endsub();
+   }
+
+   /** @summary Draw TPie object */
+   static async draw(dom, obj, opt) {
+      const painter = new TPiePainter(dom, obj, opt);
+      painter.decodeOptions(opt);
+      return ensureTCanvas(painter, false)
+         .then(() => painter.drawPie())
+         .then(() => painter.drawTitle(true))
+         .then(() => {
+            assignContextMenu(painter);
+            addMoveHandler(painter);
+            return painter;
+         });
+   }
+
+} // class TPiePainter
+
+var TPiePainter$1 = /*#__PURE__*/Object.freeze({
+__proto__: null,
+TPiePainter: TPiePainter
+});
+
+/**
  * @summary Painter for TArrow class
  * @private
  */
@@ -176269,7 +176719,7 @@ class TBoxPainter extends ObjectPainter {
       return this;
    }
 
-   /** @summary Draw TLine object */
+   /** @summary Draw TBox object */
    static async draw(dom, obj, opt) {
       const painter = new TBoxPainter(dom, obj, opt);
       return ensureTCanvas(painter, false).then(() => painter.redraw());
@@ -182660,6 +183110,12 @@ class RPadPainter extends RObjectPainter {
          pad.fGridy = 1;
       if (d.check('GRID'))
          pad.fGridx = pad.fGridy = 1;
+      if (d.check('TICKX2'))
+         pad.fTickx = 2;
+      if (d.check('TICKY2'))
+         pad.fTicky = 2;
+      if (d.check('TICK2'))
+         pad.fTickx = pad.fTicky = 2;
       if (d.check('TICKX'))
          pad.fTickx = 1;
       if (d.check('TICKY'))

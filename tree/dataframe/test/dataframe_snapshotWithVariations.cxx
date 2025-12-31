@@ -219,7 +219,7 @@ TEST(RDFVarySnapshot, Bitmask)
       ASSERT_NE(branch, nullptr);
 
       auto *branchToIndexMap = file.Get<std::unordered_map<std::string, std::pair<std::string, unsigned int>>>(
-         ("R_rdf_branchToBitmaskMapping_" + treename).c_str());
+         ("R_rdf_column_to_bitmask_mapping_" + treename).c_str());
       ASSERT_NE(branchToIndexMap, nullptr);
       for (const auto branchName : {"x", "y", "x__xVar_0", "x__xVar_1", "y__xVar_0", "y__xVar_0"}) {
          ASSERT_NE(branchToIndexMap->find(branchName), branchToIndexMap->end());
@@ -339,8 +339,8 @@ TEST(RDFVarySnapshot, TwoVariationsInSameFile)
    auto snap2 = rdf.Filter(cuts2, {"x", "y"}).Snapshot(treename2, filename, {"x", "y"}, options);
 
    std::unique_ptr<TFile> file{TFile::Open(filename)};
-   EXPECT_NE(file->GetKey(("R_rdf_branchToBitmaskMapping_" + treename1).c_str()), nullptr);
-   EXPECT_NE(file->GetKey(("R_rdf_branchToBitmaskMapping_" + treename2).c_str()), nullptr);
+   EXPECT_NE(file->GetKey(("R_rdf_column_to_bitmask_mapping_" + treename1).c_str()), nullptr);
+   EXPECT_NE(file->GetKey(("R_rdf_column_to_bitmask_mapping_" + treename2).c_str()), nullptr);
 
    // In Windows, an exception is thrown as expected, but it cannot be caught for the time being:
 #if !defined(_MSC_VER) || defined(R__ENABLE_BROKEN_WIN_TESTS)
@@ -492,5 +492,88 @@ TEST(RDFVarySnapshot, SnapshotVirtualClass)
             EXPECT_EQ(tf_Down->b, i - 1.f);
          }
       }
+   }
+}
+
+// https://github.com/root-project/root/issues/20320
+TEST(RDFVarySnapshot, GH20320)
+{
+   const char *fileName{"dataframe_snapshot_with_variations_regression_gh20330.root"};
+   RemoveFileRAII(fileName);
+
+   ROOT::RDataFrame df{1};
+
+   auto df_def = df.Define("val", []() { return 2; });
+
+   auto df_var =
+      df_def.Vary("val", [](int val) { return ROOT::RVecI{val - 1, val + 1}; }, {"val"}, {"down", "up"}, "var");
+
+   // Jitted filters used to break the Snapshot because:
+   // - It did not JIT the RJittedFilter before requesting for the varied filters
+   // - It did not take into account that the previous nodes of the Snapshot could be of different types
+   auto df_fil = df_var.Filter("val > 0");
+
+   ROOT::RDF::RSnapshotOptions opts;
+   opts.fIncludeVariations = true;
+   auto snap = df_fil.Snapshot("tree", fileName, {"val"}, opts);
+
+   auto take_val = snap->Take<int>("val");
+   auto take_var_up = snap->Take<int>("val__var_up");
+   auto take_var_down = snap->Take<int>("val__var_down");
+
+   EXPECT_EQ(take_val->size(), 1);
+   EXPECT_EQ(take_var_up->size(), 1);
+   EXPECT_EQ(take_var_down->size(), 1);
+
+   EXPECT_EQ(take_var_down->front(), 1);
+   EXPECT_EQ(take_val->front(), 2);
+   EXPECT_EQ(take_var_up->front(), 3);
+}
+
+// https://github.com/root-project/root/issues/20506
+// When snapshot is invoked on JITted Defines with variations, the Snapshot
+// Action needs to JIT the computation graph before creating outputs.
+// When this wasn't happening, the varied Defines be identical to nominal and
+// not be snapshot.
+TEST(RDFVarySnapshot, IncludeDependentColumns_JIT)
+{
+   const char *fileName{"dataframe_snapshot_include_dependent_columns.root"};
+   RemoveFileRAII(fileName);
+   constexpr unsigned int N = 10;
+
+   ROOT::RDataFrame rdf(N);
+   auto df = rdf.Define("Muon_pt", "return static_cast<double>(rdfentry_)")
+                .Vary("Muon_pt", "ROOT::VecOps::RVec<double>({Muon_pt*0.5, Muon_pt*2})", {"down", "up"}, "muon_unc")
+                .Define("Muon_2pt", "return 2. * Muon_pt;");
+
+   ROOT::RDF::RSnapshotOptions opts;
+   opts.fOverwriteIfExists = true;
+   opts.fIncludeVariations = true;
+
+   auto snapshot = df.Snapshot("Events", fileName, {"Muon_pt", "Muon_2pt"}, opts);
+
+   TFile file(fileName);
+   auto tree = file.Get<TTree>("Events");
+   ASSERT_NE(tree, nullptr);
+   tree->Scan();
+
+   double Muon_pt, Muon_pt_up, Muon_pt_down;
+   double Muon_2pt, Muon_2pt_up, Muon_2pt_down;
+   ASSERT_EQ(TTree::kMatch, tree->SetBranchAddress("Muon_pt", &Muon_pt));
+   ASSERT_EQ(TTree::kMatch, tree->SetBranchAddress("Muon_pt__muon_unc_up", &Muon_pt_up));
+   ASSERT_EQ(TTree::kMatch, tree->SetBranchAddress("Muon_pt__muon_unc_down", &Muon_pt_down));
+   ASSERT_EQ(TTree::kMatch, tree->SetBranchAddress("Muon_2pt", &Muon_2pt));
+   ASSERT_EQ(TTree::kMatch, tree->SetBranchAddress("Muon_2pt__muon_unc_up", &Muon_2pt_up));
+   ASSERT_EQ(TTree::kMatch, tree->SetBranchAddress("Muon_2pt__muon_unc_down", &Muon_2pt_down));
+
+   EXPECT_EQ(tree->GetEntries(), N);
+   for (unsigned int i = 0; i < tree->GetEntries(); ++i) {
+      ASSERT_GT(tree->GetEntry(i), 0);
+      EXPECT_EQ(2. * Muon_pt, Muon_2pt);
+
+      EXPECT_EQ(0.5 * Muon_pt, Muon_pt_down);
+      EXPECT_EQ(0.5 * Muon_2pt, Muon_2pt_down);
+      EXPECT_EQ(2. * Muon_pt, Muon_pt_up);
+      EXPECT_EQ(2. * Muon_2pt, Muon_2pt_up);
    }
 }

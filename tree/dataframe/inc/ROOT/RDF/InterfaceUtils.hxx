@@ -49,9 +49,9 @@ class RNodeBase;
 }
 }
 namespace RDF {
-template<typename T, typename V>
+template <typename Proxied>
 class RInterface;
-using RNode = RInterface<::ROOT::Detail::RDF::RNodeBase, void>;
+using RNode = RInterface<::ROOT::Detail::RDF::RNodeBase>;
 } // namespace RDF
 
 } // namespace ROOT
@@ -108,7 +108,6 @@ struct Book{};
 
 template <typename T, bool ISV6HISTO = std::is_base_of<TH1, std::decay_t<T>>::value>
 struct HistoUtils {
-   static void SetCanExtendAllAxes(T &h) { h.SetCanExtend(::TH1::kAllAxes); }
    static bool HasAxisLimits(T &h)
    {
       auto xaxis = h.GetXaxis();
@@ -118,7 +117,6 @@ struct HistoUtils {
 
 template <typename T>
 struct HistoUtils<T, false> {
-   static void SetCanExtendAllAxes(T &) {}
    static bool HasAxisLimits(T &) { return true; }
 };
 
@@ -812,6 +810,8 @@ struct IsDeque_t<std::deque<T>> : std::true_type {};
 // clang-format on
 
 void CheckForDuplicateSnapshotColumns(const ColumnNames_t &cols);
+
+void CheckSnapshotOptionsFormatCompatibility(const ROOT::RDF::RSnapshotOptions &opts);
 
 template <typename T>
 struct InnerValueType {

@@ -1,8 +1,11 @@
 #include <memory>
 #include <vector>
 #include <string>
+#include <array>
 
 #include "gtest/gtest.h"
+
+#include <ROOT/TestSupport.hxx>
 
 #include "TFile.h"
 #include "TMemFile.h"
@@ -141,6 +144,15 @@ TEST(TFile, ReadWithoutGlobalRegistrationNet)
    const auto netFile = "root://eospublic.cern.ch//eos/root-eos/h1/dstarmb.root";
    TestReadWithoutGlobalRegistrationIfPossible(netFile);
 }
+TEST(TFile, ReadWithCacheWithoutGlobalRegistration)
+{
+   const auto webFile = "http://root.cern/files/h1/dstarmb.root";
+   TFile::SetCacheFileDir(".");
+   delete TFile::Open(webFile, "READ_WITHOUT_GLOBALREGISTRATION");
+   EXPECT_TRUE(gSystem->AccessPathName("./files/h1/dstarmb.root"));
+   TFile::SetCacheFileDir("");
+   gSystem->Unlink("./files");
+}
 #endif
 #endif
 
@@ -270,6 +282,28 @@ TEST(TDirectoryFile, SeekParent)
    EXPECT_EQ(dir11->GetSeekParent(), 239);
 }
 
+TEST(TDirectoryFile, RecursiveMkdir)
+{
+   TMemFile f("mkdirtest.root", "RECREATE");
+   auto dir1 = f.mkdir("a/b/c", "my dir");
+   EXPECT_NE(dir1, nullptr);
+   {
+      ROOT::TestSupport::CheckDiagsRAII diags;
+      diags.requiredDiag(kError, "TDirectoryFile::mkdir","An object with name c exists already");
+      auto dir2 = f.mkdir("a/b/c", "", /* returnExisting = */ false);
+      EXPECT_EQ(dir2, nullptr);
+   }
+   auto dir3 = f.mkdir("a/b/c", "foobar", /* returnExisting = */ true);
+   EXPECT_EQ(dir3, dir1);
+   EXPECT_STREQ(dir3->GetTitle(), "my dir");
+   auto dirB = dir3->GetMotherDir();
+   ASSERT_NE(dirB, nullptr);
+   EXPECT_STREQ(dirB->GetTitle(), "b");
+   auto dirA = dirB->GetMotherDir();
+   ASSERT_NE(dirA, nullptr);
+   EXPECT_STREQ(dirA->GetTitle(), "a");
+}
+
 // https://its.cern.ch/jira/browse/ROOT-10581
 TEST(TFile, PersistTObjectStdArray)
 {
@@ -295,3 +329,4 @@ TEST(TFile, PersistTObjectStdArray)
    }
    gSystem->Unlink(filename);
 }
+

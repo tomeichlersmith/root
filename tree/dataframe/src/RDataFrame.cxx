@@ -87,6 +87,7 @@ You can directly see RDataFrame in action in our [tutorials](https://root.cern/d
    - [Adding a progress bar](\ref progressbar)
    - [Working with missing values in the dataset](\ref missing-values)
    - [Dealing with NaN or Inf values in the dataset](\ref special-values)
+   - [Translating TTree::Draw to RDataFrame](\ref rosetta-stone)
 - [Python interface](classROOT_1_1RDataFrame.html#python)
 - <a class="el" href="classROOT_1_1RDataFrame.html#reference" onclick="javascript:toggleInherit('pub_methods_classROOT_1_1RDF_1_1RInterface')">Class reference</a>
 
@@ -264,7 +265,7 @@ df.Filter([] (ULong64_t e) { return e == 1; }, {"event"}).Histo1D<RVec<float>>("
    <td>
 ~~~{cpp}
 // object selection: for each event, fill histogram with array of selected pts
-tree->Draw('Muon_pt', 'Muon_pt > 100')
+tree->Draw('Muon_pt', 'Muon_pt > 100');
 ~~~
    </td>
    <td>
@@ -1263,11 +1264,30 @@ When Filters are employed, some variations might not pass the selection cuts (li
 In that case, RDataFrame will snapshot the filtered columns in a memory-efficient way by writing zero into the memory of fundamental types, or write a
 default-constructed object in case of classes. If none of the filters pass like in row 6, the entire event is omitted from the snapshot.
 
-To tell apart a genuine `0` (like `x` in row 0) from a variation that didn't pass the selection, RDataFrame writes a bitmask for each event, indicating which variations
-are valid (see last column). A mapping of column names to this bitmask is placed in the same file as the output dataset, and automatically loaded when
-RDataFrame opens a file that was snapshot with variations.
-Attempting to read such missing values with RDataFrame will produce an error, but RDataFrame can either skip these values or fill in defaults as
-described in the \ref missing-values "section on dealing with missing values".
+To tell apart a genuine `0` (like `x` in row 0) from a case where nominal or variation didn't pass a selection,
+RDataFrame writes a bitmask for each event, see last column of the table above. Every bit indicates whether its
+associated columns are valid. The bitmask is implemented as a 64-bit `std::bitset` in memory, written to the output
+dataset as a `std::uin64_t`. For every 64 columns, a new bitmask column is added to the output dataset.
+
+For each column that gets varied, the nominal and all variation columns are each assigned a bit to denote whether their
+entries are valid. A mapping of column names to the corresponding bitmask is placed in the same file as the output
+dataset, with a name that follows the pattern `"R_rdf_column_to_bitmask_mapping_<NAME_OF_THE_DATASET>"`. It is of type
+`std::unordered_map<std::string, std::pair<std::string, unsigned int>>`, and maps a column name to the name of the
+bitmask column and the index of the relevant bit. For example, in the same file as the dataset "Events" there would be
+an object named `R_rdf_column_to_bitmask_mapping_Events`. This object for example would describe a connection such as:
+
+~~~
+muon_pt --> (R_rdf_mask_Events_0, 42)
+~~~
+
+which means that the validity of the entries in `muon_pt` is established by the bit `42` in the bitmask found in the
+column `R_rdf_mask_Events_0`.
+
+When RDataFrame opens a file, it checks for the existence of this mapping between columns and bitmasks, and loads it automatically if found. As such,
+RDataFrame makes the treatment of the various bitmap maskings completely transparent to the user.
+
+In case certain values are labeled invalid by the corresponding bit, this will result in reading a missing value. The semantics of such a scenario follow the
+rules described in the \ref missing-values "section on dealing with missing values" and can be dealt with accordingly.
 
 \note Snapshot with variations is currently restricted to single-threaded TTree snapshots.
 
@@ -1779,6 +1799,9 @@ more of its entries. For example:
 - When joining different datasets horizontally according to some index value
   (e.g. the event number), if the index does not find a match in one or more
   other datasets for a certain entry.
+- If, for a certain event, a column is invalid because it results from a Snapshot
+  with systematic variations, and that variation didn't pass its filters. For
+  more details, see \ref snapshot-with-variations.
 
 For example, suppose that column "y" does not have a value for entry 42:
 
@@ -1915,6 +1938,173 @@ Non-finite numbers can be suppressed using Filter(), e.g.:
 \code{.py}
 df.Filter("std::isfinite(x)").Mean("x")
 \endcode
+
+\anchor rosetta-stone
+### Translating TTree::Draw to RDataFrame 
+
+<table>
+<tr>
+   <td>
+      <b>TTree::Draw</b>
+   </td>
+   <td>
+      <b>ROOT::RDataFrame</b>
+   </td>
+</tr>
+<tr>
+   <td>
+~~~{.cpp}
+// Get the tree and Draw a histogram of x for selected y values
+auto *tree = file->Get<TTree>("myTree");
+tree->Draw("x", "y > 2");
+~~~
+   </td>
+   <td>
+~~~{.cpp}
+ROOT::RDataFrame df("myTree", file);
+df.Filter("y > 2").Histo1D("x")->Draw();
+~~~
+   </td>
+</tr>
+<tr>
+   <td>
+~~~{.cpp}
+// Draw a histogram of "jet_eta" with the desired weight
+tree->Draw("jet_eta", "weight*(event == 1)");
+~~~
+   </td>
+   <td>
+~~~{.cpp}
+df.Filter("event == 1").Histo1D("jet_eta", "weight")->Draw();
+~~~
+   </td>
+</tr>
+<tr>
+   <td>
+~~~{cpp}
+// Draw a histogram filled with values resulting from calling a method of the class of the `event` branch in the TTree.
+tree->Draw("event.GetNtrack()");
+
+~~~
+   </td>
+   <td>
+~~~{cpp}
+df.Define("NTrack","event.GetNtrack()").Histo1D("NTrack")->Draw();
+~~~
+   </td>
+</tr>
+<tr>
+   <td>
+~~~{cpp}
+// Draw only every 10th event
+tree->Draw("fNtrack","fEvtHdr.fEvtNum%10 == 0");
+~~~
+   </td>
+   <td>
+~~~{cpp}
+// Use the Filter operation together with the special RDF column: `rdfentry_`
+df.Filter("rdfentry_ % 10 == 0").Histo1D("fNtrack")->Draw();
+~~~
+   </td>
+</tr>
+<tr>
+   <td>
+~~~{cpp}
+// object selection: for each event, fill histogram with array of selected pts
+tree->Draw('Muon_pt', 'Muon_pt > 100');
+~~~
+   </td>
+   <td>
+~~~{cpp}
+// with RDF, arrays are read as ROOT::VecOps::RVec objects
+df.Define("good_pt", "Muon_pt[Muon_pt > 100]").Histo1D("good_pt")->Draw();
+~~~
+   </td>
+</tr>
+</tr>
+<tr>
+   <td>
+~~~{cpp}
+// Draw the histogram and fill hnew with it
+tree->Draw("sqrt(x)>>hnew","y>0"); 
+
+// Retrieve hnew from the current directory
+auto hnew = gDirectory->Get<TH1F>("hnew");
+~~~
+   </td>
+   <td>
+~~~{cpp}
+// We pass histogram constructor arguments to the Histo1D operation, to easily give the histogram a name
+auto hist = df.Define("sqrt_x", "sqrt(x)").Filter("y>0").Histo1D({"hnew","hnew", 10, 0, 10}, "sqrt_x");
+~~~
+   </td>
+</tr>
+<tr>
+   <td>
+~~~{cpp}
+// Draw a 1D Profile histogram instead of TH2F
+tree->Draw("y:x","","prof");
+
+// Draw a 2D Profile histogram instead of TH3F
+tree->Draw("z:y:x","","prof");
+~~~
+   </td>
+   <td>
+~~~{cpp}
+
+// Draw a 1D Profile histogram
+df.Profile1D("x", "y")->Draw();
+
+// Draw a 2D Profile histogram
+df.Profile2D("x", "y", "z")->Draw();
+~~~
+   </td>
+</tr>
+<tr>
+   <td>
+~~~{cpp}
+// This command draws 2 entries starting with entry 5
+tree->Draw("x", "","", 2, 5);
+~~~
+   </td>
+   <td>
+~~~{cpp}
+// Range function with arguments begin, end
+df.Range(5,7).Histo1D("x")->Draw();
+~~~
+   </td>
+</tr>
+<tr>
+   <td>
+~~~{cpp}
+// Draw the X() component of the 
+// ROOT::Math::DisplacementVector3D in vec_list
+tree->Draw("vec_list.X()");
+~~~
+   </td>
+   <td>
+~~~{cpp}
+df.Define("x", "ROOT::RVecD out; for(const auto &el: vec_list) out.push_back(el.X()); return out;").Histo1D("x")->Draw();
+~~~
+   </td>
+</tr>
+<tr>
+   <td>
+~~~{cpp}
+// Gather all values from a branch holding a collection per event, `pt`, 
+// and fill a histogram so that we can count the total number of values across all events 
+tree->Draw("pt>>histo");
+auto histo = gDirectory->Get<TH1D>("histo");
+histo->GetEntries();
+~~~
+   </td>
+   <td>
+~~~{cpp}
+df.Histo1D("pt")->GetEntries();
+~~~
+   </td>
+</tr>
+</table>
 
 */
 // clang-format on

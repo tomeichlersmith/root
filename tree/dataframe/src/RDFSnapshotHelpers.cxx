@@ -919,6 +919,12 @@ void ROOT::Internal::RDF::UntypedSnapshotRNTupleHelper::Initialize()
 
    ROOT::RNTupleWriteOptions writeOptions;
    writeOptions.SetCompression(fOptions.fCompressionAlgorithm, fOptions.fCompressionLevel);
+   writeOptions.SetInitialUnzippedPageSize(fOptions.fInitialUnzippedPageSize);
+   writeOptions.SetMaxUnzippedPageSize(fOptions.fMaxUnzippedPageSize);
+   writeOptions.SetApproxZippedClusterSize(fOptions.fApproxZippedClusterSize);
+   writeOptions.SetMaxUnzippedClusterSize(fOptions.fMaxUnzippedClusterSize);
+   writeOptions.SetEnablePageChecksums(fOptions.fEnablePageChecksums);
+   writeOptions.SetEnableSamePageMerging(fOptions.fEnableSamePageMerging);
 
    fOutputFile.reset(TFile::Open(fFileName.c_str(), fOptions.fMode.c_str()));
    if (!fOutputFile)
@@ -1029,7 +1035,7 @@ struct SnapshotOutputWriter {
    {
       if (!fBranchToBitmaskMapping.empty()) {
          fFile->WriteObject(&fBranchToBitmaskMapping,
-                            (std::string{"R_rdf_branchToBitmaskMapping_"} + fTree->GetName()).c_str());
+                            (std::string{"R_rdf_column_to_bitmask_mapping_"} + fTree->GetName()).c_str());
       }
       if (fTree) {
          // use AutoSave to flush TTree contents because TTree::Write writes in gDirectory, not in fDirectory

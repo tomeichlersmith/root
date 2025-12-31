@@ -242,9 +242,9 @@ GeomPainter.Name:            @root_geompainter_type@
 # THttpServer specific settings
 # location of JavaScript ROOT sources
 #HttpServ.JSRootPath:        @jsrootdir@
-# Default setting for enabling or disabling JSROOT. 
+# Default setting for enabling or disabling JSROOT.
 # This can be toggled in the notebook using the `%jsroot on/off` command.
-Jupyter.JSRoot:               on
+Jupyter.JSRoot:               @root_jupyter_jsroot@
 
 # WebGui specific settings (defaults are shown)
 # fixed http port number for server, 0 - not fixed, -1 - disabled completely
@@ -352,7 +352,7 @@ Rint.History:            $(HOME)/.root_hist
 # Rint.WelcomeLite:      no
 # When the interactive ROOT starts, it can automatically load some frequently
 # used includes. However, this introduces several overheads
-#  - A long list of CINT and system files will be kept open during the session
+#  - A long list of Cling and system files will be kept open during the session
 #  - The initialisation takes more time (noticeable when using gdb or valgrind)
 #  - Memory overhead of about 5 Mbytes (1/3 of the base ROOT executable) when
 #    including <vector>
@@ -615,9 +615,3 @@ Rint.Canvas.HighLightColor:      5
 #                          1 All Branches (default)
 # Can be overridden by the environment variable ROOT_TTREECACHE_PREFILL
 # TTreeCache.Prefill: 1
-
-# Set whether to show or suppress an info message coming from RDataFrame
-# Snapshot informing the user on the change of default output dataset
-# compression settings introduced in ROOT 6.38 (1 means show the info, 0 means
-# suppress, 1 by default).
-# ROOT.RDF.Snapshot.Info: 1

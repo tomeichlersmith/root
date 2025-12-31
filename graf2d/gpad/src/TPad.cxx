@@ -398,7 +398,7 @@ TPad::~TPad()
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-/// Add an object to list of primitives with speicified draw option
+/// Add an object to list of primitives with specified draw option
 /// When \par modified set to kTRUE (default) pad will be marked as modified
 /// Let avoid usage of gPad when drawing object(s) in canvas or in subpads.
 ///
@@ -430,7 +430,7 @@ void TPad::Add(TObject *obj, Option_t *opt, Bool_t modified)
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-/// Add an object as first in list of primitives with speicified draw option
+/// Add an object as first in list of primitives with specified draw option
 /// When \par modified set to kTRUE (default) pad will be marked as modified
 /// Let avoid usage of gPad when drawing object(s) in canvas or in subpads.
 
@@ -1225,8 +1225,12 @@ Int_t TPad::DistancetoPrimitive(Int_t px, Int_t py)
 /// Automatic pad generation by division.
 ///
 ///  - The current canvas is divided in nx by ny equal divisions (pads).
-///  - xmargin is the space along x between pads in percent of canvas.
-///  - ymargin is the space along y between pads in percent of canvas.
+///  - xmargin defines the horizontal spacing around each pad as a percentage of the canvas
+///    width. Therefore, the distance between two adjacent pads along the x-axis is equal
+///    to twice the xmargin value.
+///  - ymargin defines the vertical spacing around each pad as a percentage of the canvas
+///    height. Therefore, the distance between two adjacent pads along the y-axis is equal
+///    to twice the ymargin value.
 ///  - color is the color of the new pads. If 0, color is the canvas color.
 ///
 /// Pads are automatically named `canvasname_n` where `n` is the division number
@@ -1253,7 +1257,32 @@ Int_t TPad::DistancetoPrimitive(Int_t px, Int_t py)
 ///
 /// __Note3:__  in case xmargin < 0 or ymargin < 0, there is no space
 ///             between pads. The current pad margins are recomputed to
-///             optimize the layout.
+///             optimize the layout in order to have similar frames' areas.
+///             See the following example:
+///
+/// ~~~ {.cpp}
+///    void divpad(Int_t nx=3, Int_t ny=2) {
+///       gStyle->SetOptStat(0);
+///       auto C = new TCanvas();
+///       C->SetMargin(0.3, 0.3, 0.3, 0.3);
+///       C->Divide(nx,ny,-1);
+///       Int_t number = 0;
+///       auto h = new TH1F("","",100,-3.3,3.3);
+///       h->GetXaxis()->SetLabelFont(43);
+///       h->GetXaxis()->SetLabelSize(12);
+///       h->GetYaxis()->SetLabelFont(43);
+///       h->GetYaxis()->SetLabelSize(12);
+///       h->GetYaxis()->SetNdivisions(505);
+///       h->SetMaximum(30*nx*ny);
+///       h->SetFillColor(42);
+///       for (Int_t i=0;i<nx*ny;i++) {
+///          number++;
+///          C->cd(number);
+///          h->FillRandom("gaus",1000);
+///          h->DrawCopy();
+///       }
+///    }
+/// ~~~
 
 void TPad::Divide(Int_t nx, Int_t ny, Float_t xmargin, Float_t ymargin, Int_t color)
 {
@@ -4491,8 +4520,8 @@ void TPad::PaintLine3D(Float_t *p1, Float_t *p2)
 
 void TPad::PaintLine3D(Double_t *p1, Double_t *p2)
 {
-   //take into account perspective view
    if (!fView) return;
+
    // convert from 3-D to 2-D pad coordinate system
    Double_t xpad[6];
    Double_t temp[3];
@@ -4502,6 +4531,29 @@ void TPad::PaintLine3D(Double_t *p1, Double_t *p2)
    for (i=0;i<3;i++) temp[i] = p2[i];
    fView->WCtoNDC(temp, &xpad[3]);
    PaintLine(xpad[0],xpad[1],xpad[3],xpad[4]);
+}
+
+////////////////////////////////////////////////////////////////////////////////
+/// Paint 3-D marker in the CurrentPad.
+
+void TPad::PaintMarker3D(Double_t x, Double_t y, Double_t z)
+{
+   if (!fView) return;
+
+   Double_t rmin[3], rmax[3];
+   fView->GetRange(rmin, rmax);
+
+   // convert from 3-D to 2-D pad coordinate system
+   Double_t xpad[3];
+   Double_t temp[3];
+   temp[0] = x;
+   temp[1] = y;
+   temp[2] = z;
+   if (x<rmin[0] || x>rmax[0]) return;
+   if (y<rmin[1] || y>rmax[1]) return;
+   if (z<rmin[2] || z>rmax[2]) return;
+   fView->WCtoNDC(temp, &xpad[0]);
+   PaintPolyMarker(1, &xpad[0], &xpad[1]);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -6014,7 +6066,7 @@ void TPad::SavePrimitive(std::ostream &out, Option_t * option /*= ""*/)
           << ", " << rmax[1] << ", " << rmax[2] << ");\n";
    }
 
-   SaveFillAttributes(out, cname, 19, 1001);
+   SaveFillAttributes(out, cname, -1, -1);
 
    if (GetBorderMode() != 1)
       out << "   " << cname << "->SetBorderMode(" << GetBorderMode() << ");\n";
@@ -6057,7 +6109,7 @@ void TPad::SavePrimitive(std::ostream &out, Option_t * option /*= ""*/)
       out << "   " << cname << "->SetFrameLineColor(" << TColor::SavePrimitiveColor(GetFrameLineColor()) << ");\n";
    if (GetFrameLineWidth() != 1)
       out << "   " << cname << "->SetFrameLineWidth(" << GetFrameLineWidth() << ");\n";
-   if (GetFrameBorderMode() != 1)
+   if (GetFrameBorderMode() != 0)
       out << "   " << cname << "->SetFrameBorderMode(" << GetFrameBorderMode() << ");\n";
    if (GetFrameBorderSize() != 1)
       out << "   " << cname << "->SetFrameBorderSize(" << GetFrameBorderSize() << ");\n";
@@ -6076,7 +6128,7 @@ void TPad::SavePrimitive(std::ostream &out, Option_t * option /*= ""*/)
          out << "   " << cname << "->SetFrameLineColor(" << TColor::SavePrimitiveColor(frame->GetLineColor()) << ");\n";
       if (frame->GetLineWidth() != 1)
          out << "   " << cname << "->SetFrameLineWidth(" << frame->GetLineWidth() << ");\n";
-      if (frame->GetBorderMode() != 1)
+      if (frame->GetBorderMode() != 0)
          out << "   " << cname << "->SetFrameBorderMode(" << frame->GetBorderMode() << ");\n";
       if (frame->GetBorderSize() != 1)
          out << "   " << cname << "->SetFrameBorderSize(" << frame->GetBorderSize() << ");\n";

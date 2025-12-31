@@ -49,6 +49,22 @@ std::string doubleToString(double val)
    return ss.str();
 }
 
+// In the interpreter, we must match the SIMD width used by compiled ROOT.
+// ROOT::Double_v aliases the best available native SIMD type, which may differ
+// between compiled and interpreted contexts (e.g. with -march=native).
+// Therefore, we explicitly select the fixed-size SIMD type corresponding to
+// the native SIMD width used in compiled ROOT.
+std::string vectorizedArgType()
+{
+#ifdef VECCORE_ENABLE_VC
+   auto n = ROOT::Double_v::size();
+   return "Vc::fixed_size_simd<double, " + std::to_string(n) + ">";
+#else
+   // For other possible VecCore backends, we assume using the same type is fine.
+   return "ROOT::Double_v";
+#endif
+}
+
 } // namespace
 
 /** \class TFormula  TFormula.h "inc/TFormula.h"
@@ -120,17 +136,17 @@ std::string doubleToString(double val)
     above also applies to the predefined parametrized functions like `gaus` and
     `expo`.
 
-    Comparisons operators are also supported `(&amp;&amp;, ||, ==, &lt;=, &gt;=, !)`
+    Comparisons operators are also supported `(&&, ||, ==, <=, >=, !)`
 
     Examples:
 
-    `sin(x*(x&lt;0.5 || x&gt;1))`
+    `sin(x*(x<0.5 || x>1))`
 
     If the result of a comparison is TRUE, the result is 1, otherwise 0.
 
     Already predefined names can be given. For example, if the formula
 
-    `TFormula old("old",sin(x*(x&lt;0.5 || x&gt;1)))`
+    `TFormula old("old",sin(x*(x<0.5 || x>1)))`
 
     one can assign a name to the formula. By default the name of the object = title = formula itself.
 
@@ -138,7 +154,7 @@ std::string doubleToString(double val)
 
     is equivalent to:
 
-    `TFormula new("new","x*sin(x*(x&lt;0.5 || x&gt;1))")`
+    `TFormula new("new","x*sin(x*(x<0.5 || x>1))")`
 
     The class supports unlimited number of variables and parameters.
     By default the names which can be used for the variables are `x,y,z,t` or
@@ -815,7 +831,7 @@ prepareMethod(bool HasParameters, bool HasVariables, const char* FuncName,
    TString prototypeArguments = "";
    if (HasVariables || HasParameters) {
       if (IsVectorized)
-         prototypeArguments.Append("ROOT::Double_v const*");
+         prototypeArguments.Append(vectorizedArgType() + " const*");
       else
          prototypeArguments.Append("Double_t const*");
    }
@@ -882,7 +898,7 @@ bool TFormula::PrepareEvalMethod()
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-///    Inputs formula, transfered to C++ code into Cling
+///    Inputs formula, transferred to C++ code into Cling
 
 void TFormula::InputFormulaIntoCling()
 {
@@ -931,17 +947,8 @@ void TFormula::FillDefaults()
    // const pair<TString,Double_t> defconsts[] = { {"pi",TMath::Pi()}, {"sqrt2",TMath::Sqrt2()},
    //       {"infinity",TMath::Infinity()}, {"ln10",TMath::Ln10()},
    //       {"loge",TMath::LogE()}, {"true",1},{"false",0} };
-   const pair<TString,TString> funShortcuts[] =
-      { {"sin","TMath::Sin" },
-        {"cos","TMath::Cos" }, {"exp","TMath::Exp"}, {"log","TMath::Log"}, {"log10","TMath::Log10"},
-        {"tan","TMath::Tan"}, {"sinh","TMath::SinH"}, {"cosh","TMath::CosH"},
-        {"tanh","TMath::TanH"}, {"asin","TMath::ASin"}, {"acos","TMath::ACos"},
-        {"atan","TMath::ATan"}, {"atan2","TMath::ATan2"}, {"sqrt","TMath::Sqrt"},
-        {"ceil","TMath::Ceil"}, {"floor","TMath::Floor"}, {"pow","TMath::Power"},
-        {"binomial","TMath::Binomial"},{"abs","TMath::Abs"},
-        {"min","TMath::Min"},{"max","TMath::Max"},{"sign","TMath::Sign" },
-        {"sq","TMath::Sq"}
-      };
+   const std::pair<TString, TString> funShortcuts[] = {
+      {"sign", "TMath::Sign"}, {"binomial", "TMath::Binomial"}, {"sq", "TMath::Sq"}};
 
    std::vector<TString> defvars2(10);
    for (int i = 0; i < 9; ++i)
@@ -1205,15 +1212,17 @@ void TFormula::HandleParametrizedFunctions(TString &formula)
 
    // replace old names xygaus -> gaus[x,y]
    formula.ReplaceAll("xyzgaus","gaus[x,y,z]");
+   formula.ReplaceAll("xygausn","gausn[x,y]");
    formula.ReplaceAll("xygaus","gaus[x,y]");
    formula.ReplaceAll("xgaus","gaus[x]");
    formula.ReplaceAll("ygaus","gaus[y]");
    formula.ReplaceAll("zgaus","gaus[z]");
+   formula.ReplaceAll("xyexpo","expo[x,y]");
    formula.ReplaceAll("xexpo","expo[x]");
    formula.ReplaceAll("yexpo","expo[y]");
    formula.ReplaceAll("zexpo","expo[z]");
+   formula.ReplaceAll("xylandaun","landaun[x,y]");
    formula.ReplaceAll("xylandau","landau[x,y]");
-   formula.ReplaceAll("xyexpo","expo[x,y]");
    // at the moment pre-defined functions have no more than 3 dimensions
    const char * defaultVariableNames[] = { "x","y","z"};
 
@@ -2211,7 +2220,7 @@ void TFormula::ProcessFormula(TString &formula)
 
          if (fun.fName.Contains("::")) // add support for nested namespaces
          {
-            // look for last occurence of "::"
+            // look for last occurrence of "::"
             std::string name(fun.fName.Data());
             size_t index = name.rfind("::");
             assert(index != std::string::npos);
@@ -2394,7 +2403,7 @@ void TFormula::ProcessFormula(TString &formula)
          if (fVectorized)
             inputFormulaVecFlag += " (vectorized)";
 
-         TString argType = fVectorized ? "ROOT::Double_v" : "Double_t";
+         TString argType = fVectorized ? vectorizedArgType() : "Double_t";
 
          // valid input formula - try to put into Cling (in case of no variables but only parameter we need to add the standard signature)
          TString argumentsPrototype = TString::Format("%s%s%s", ( (hasVariables || hasParameters) ? (argType + " const *x").Data() : ""),
@@ -2543,12 +2552,14 @@ void TFormula::FillParametrizedFunctions(map<pair<TString, Int_t>, pair<TString,
       make_pair(make_pair("gaus", 2), make_pair("[0]*exp(-0.5*(({V0}-[1])/[2])^2 - 0.5*(({V1}-[3])/[4])^2)", "")));
    functions.insert(
       make_pair(make_pair("landau", 2),
-                make_pair("[0]*TMath::Landau({V0},[1],[2],false)*TMath::Landau({V1},[3],[4],false)", "")));
-   functions.insert(make_pair(make_pair("expo", 2), make_pair("exp([0]+[1]*{V0})", "exp([0]+[1]*{V0}+[2]*{V1})")));
+                make_pair("[0]*TMath::Landau({V0},[1],[2],false)*TMath::Landau({V1},[3],[4],false)", "TMath::Landau({V0},[0],[1],true)*TMath::Landau({V1},[2],[3],true)")));
+   functions.insert(
+      make_pair(make_pair("expo", 2),
+                make_pair("exp([0]+[1]*{V0}+[2]*{V1})", "")));
    // 3-dimensional function
    functions.insert(
       make_pair(make_pair("gaus", 3), make_pair("[0]*exp(-0.5*(({V0}-[1])/[2])^2 - 0.5*(({V1}-[3])/[4])^2 - 0.5*(({V2}-[5])/[6])^2)", "")));
-   // gaussian with correlations
+   // 2-d gaussian with correlations
    functions.insert(
       make_pair(make_pair("bigaus", 2), make_pair("[0]*ROOT::Math::bigaussian_pdf({V0},{V1},[2],[4],[5],[1],[3])",
                                                   "[0]*ROOT::Math::bigaussian_pdf({V0},{V1},[2],[4],[5],[1],[3])")));
@@ -3615,8 +3626,8 @@ void TFormula::ReInitializeEvalMethod() {
 /// Return the expression formula.
 ///
 ///  - If option = "P" replace the parameter names with their values
-///  - If option = "CLING" return the actual expression used to build the function  passed to cling
-///  - If option = "CLINGP" replace in the CLING expression the parameter with their values
+///  - If option = "CLING" return the actual expression used to build the function passed to Cling
+///  - If option = "CLINGP" replace in the Cling expression the parameter with their values
 
 TString TFormula::GetExpFormula(Option_t *option) const
 {

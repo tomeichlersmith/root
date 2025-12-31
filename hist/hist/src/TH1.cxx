@@ -361,7 +361,7 @@ When using the options 2 or 3 above, the labels are automatically
        h->SetCanExtend(TH1::kAllAxes);
 ~~~
  then, the Fill Function will automatically extend the axis range to
- accomodate the new value specified in the Fill argument. The method
+ accommodate the new value specified in the Fill argument. The method
  used is to double the bin size until the new value fits in the range,
  merging bins two by two. This automatic binning options is extensively
  used by the TTree::Draw function when histogramming Tree variables
@@ -3877,6 +3877,7 @@ TObject *TH1::FindObject(const TObject *obj) const
 /// For printing the list of all available functions do:
 ///
 ///       TF1::InitStandardFunctions();   // not needed if `gROOT->GetFunction` is called before
+///       TF2::InitStandardFunctions(); TF3::InitStandardFunctions(); // For 2D or 3D
 ///       gROOT->GetListOfFunctions()->ls()
 ///
 /// `fname` can also be a formula that is accepted by the linear fitter containing the special operator `++`,
@@ -6310,7 +6311,7 @@ void TH1::Paint(Option_t *option)
 /// NOTE:  The bin edges specified in xbins should correspond to bin edges
 /// in the original histogram. If a bin edge in the new histogram is
 /// in the middle of a bin in the original histogram, all entries in
-/// the split bin in the original histogram will be transfered to the
+/// the split bin in the original histogram will be transferred to the
 /// lower of the two possible bins in the new histogram. This is
 /// probably not what you want. A warning message is emitted in this
 /// case
@@ -6758,9 +6759,12 @@ void TH1::SetDefaultSumw2(Bool_t sumw2)
 ////////////////////////////////////////////////////////////////////////////////
 /// Change/set the title.
 ///
-/// If title is in the form `stringt;stringx;stringy;stringz`
+/// If title is in the form `stringt;stringx;stringy;stringz;stringc`
 /// the histogram title is set to `stringt`, the x axis title to `stringx`,
-/// the y axis title to `stringy`, and the z axis title to `stringz`.
+/// the y axis title to `stringy`, the z axis title to `stringz`, and the c
+/// axis title for the palette is ignored at this stage.
+/// Note that you can use e.g. `stringt;stringx` if you only want to specify
+/// title and x axis title.
 ///
 /// To insert the character `;` in one of the titles, one should use `#;`
 /// or `#semicolon`.
@@ -6792,8 +6796,15 @@ void TH1::SetTitle(const char *title)
             fYaxis.SetTitle(str2.Data());
             lns  = str1.Length();
             str1 = str1(isc+1, lns);
-            str1.ReplaceAll("#semicolon",10,";",1);
-            fZaxis.SetTitle(str1.Data());
+            isc  = str1.Index(";");
+            if (isc >=0 ) {
+               str2 = str1(0,isc);
+               str2.ReplaceAll("#semicolon",10,";",1);
+               fZaxis.SetTitle(str2.Data());
+            } else {
+               str1.ReplaceAll("#semicolon",10,";",1);
+               fZaxis.SetTitle(str1.Data());
+            }
          } else {
             str1.ReplaceAll("#semicolon",10,";",1);
             fYaxis.SetTitle(str1.Data());
@@ -7344,7 +7355,7 @@ void TH1::SavePrimitive(std::ostream &out, Option_t *option /*= ""*/)
    constexpr auto max_precision{std::numeric_limits<double>::digits10 + 1};
    out << std::setprecision(max_precision);
 
-   out << "   " << ClassName() << " *" << hname << " = new " << ClassName() << "(\"" << hname << "\", \""
+   out << "   " << ClassName() << " *" << hname << " = new " << ClassName() << "(\"" << TString(savedName).ReplaceSpecialCppChars() << "\", \""
        << TString(GetTitle()).ReplaceSpecialCppChars() << "\", " << GetXaxis()->GetNbins();
    if (!sxaxis.IsNull())
       out << ", " << sxaxis << ".data()";
@@ -7456,7 +7467,7 @@ void TH1::SavePrimitiveHelp(std::ostream &out, const char *hname, Option_t *opti
    SavePrimitiveFunctions(out, hname, fFunctions);
 
    // save attributes
-   SaveFillAttributes(out, hname, 0, 1001);
+   SaveFillAttributes(out, hname, -1, -1);
    SaveLineAttributes(out, hname, 1, 1, 1);
    SaveMarkerAttributes(out, hname, 1, 1, 1);
    fXaxis.SaveAttributes(out, hname, "->GetXaxis()");

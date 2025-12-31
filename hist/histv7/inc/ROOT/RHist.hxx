@@ -5,13 +5,16 @@
 #ifndef ROOT_RHist
 #define ROOT_RHist
 
+#include "RAxes.hxx" // for RAxisVariant
 #include "RBinIndex.hxx"
 #include "RHistEngine.hxx"
 #include "RHistStats.hxx"
+#include "RRegularAxis.hxx"
 #include "RWeight.hxx"
 
 #include <array>
-#include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -21,6 +24,10 @@ class TBuffer;
 
 namespace ROOT {
 namespace Experimental {
+
+// forward declaration for friend declaration
+template <typename BinContentType>
+class RHistFillContext;
 
 /**
 A histogram for aggregation of data along multiple dimensions.
@@ -53,6 +60,8 @@ Feedback is welcome!
 */
 template <typename BinContentType>
 class RHist final {
+   friend class RHistFillContext<BinContentType>;
+
    /// The histogram engine including the bin contents.
    RHistEngine<BinContentType> fEngine;
    /// The global histogram statistics.
@@ -72,30 +81,31 @@ public:
    /// \param[in] nNormalBins the number of normal bins, must be > 0
    /// \param[in] interval the axis interval (lower end inclusive, upper end exclusive)
    /// \par See also
-   /// the
-   /// \ref RRegularAxis::RRegularAxis(std::size_t nNormalBins, std::pair<double, double> interval, bool enableFlowBins)
-   /// "constructor of RRegularAxis"
-   RHist(std::size_t nNormalBins, std::pair<double, double> interval) : RHist({RRegularAxis(nNormalBins, interval)}) {}
+   /// the \ref RRegularAxis::RRegularAxis(std::uint64_t nNormalBins, std::pair<double, double> interval, bool
+   /// enableFlowBins) "constructor of RRegularAxis"
+   RHist(std::uint64_t nNormalBins, std::pair<double, double> interval) : RHist({RRegularAxis(nNormalBins, interval)})
+   {
+   }
 
    /// The copy constructor is deleted.
    ///
    /// Copying all bin contents can be an expensive operation, depending on the number of bins. If required, users can
    /// explicitly call Clone().
-   RHist(const RHist<BinContentType> &) = delete;
+   RHist(const RHist &) = delete;
    /// Efficiently move construct a histogram.
    ///
    /// After this operation, the moved-from object is invalid.
-   RHist(RHist<BinContentType> &&) = default;
+   RHist(RHist &&) = default;
 
    /// The copy assignment operator is deleted.
    ///
    /// Copying all bin contents can be an expensive operation, depending on the number of bins. If required, users can
    /// explicitly call Clone().
-   RHist<BinContentType> &operator=(const RHist<BinContentType> &) = delete;
+   RHist &operator=(const RHist &) = delete;
    /// Efficiently move a histogram.
    ///
    /// After this operation, the moved-from object is invalid.
-   RHist<BinContentType> &operator=(RHist<BinContentType> &&) = default;
+   RHist &operator=(RHist &&) = default;
 
    ~RHist() = default;
 
@@ -104,7 +114,7 @@ public:
 
    const std::vector<RAxisVariant> &GetAxes() const { return fEngine.GetAxes(); }
    std::size_t GetNDimensions() const { return fEngine.GetNDimensions(); }
-   std::size_t GetTotalNBins() const { return fEngine.GetTotalNBins(); }
+   std::uint64_t GetTotalNBins() const { return fEngine.GetTotalNBins(); }
 
    std::uint64_t GetNEntries() const { return fStats.GetNEntries(); }
    /// \copydoc RHistStats::ComputeNEffectiveEntries()
@@ -168,10 +178,21 @@ public:
    /// Throws an exception if the axes configurations are not identical.
    ///
    /// \param[in] other another histogram
-   void Add(const RHist<BinContentType> &other)
+   void Add(const RHist &other)
    {
       fEngine.Add(other.fEngine);
       fStats.Add(other.fStats);
+   }
+
+   /// Add all bin contents and statistics of another histogram using atomic instructions.
+   ///
+   /// Throws an exception if the axes configurations are not identical.
+   ///
+   /// \param[in] other another histogram that must not be modified during the operation
+   void AddAtomic(const RHist &other)
+   {
+      fEngine.AddAtomic(other.fEngine);
+      fStats.AddAtomic(other.fStats);
    }
 
    /// Clear all bin contents and statistics.
@@ -186,9 +207,9 @@ public:
    /// Copying all bin contents can be an expensive operation, depending on the number of bins.
    ///
    /// \return the cloned object
-   RHist<BinContentType> Clone() const
+   RHist Clone() const
    {
-      RHist<BinContentType> h(fEngine.Clone());
+      RHist h(fEngine.Clone());
       h.fStats = fStats;
       return h;
    }
@@ -275,6 +296,17 @@ public:
    {
       fEngine.Fill(args...);
       fStats.Fill(args...);
+   }
+
+   /// Scale all histogram bin contents and statistics.
+   ///
+   /// This method is not available for integral bin content types.
+   ///
+   /// \param[in] factor the scale factor
+   void Scale(double factor)
+   {
+      fEngine.Scale(factor);
+      fStats.Scale(factor);
    }
 
    /// %ROOT Streamer function to throw when trying to store an object of this class.

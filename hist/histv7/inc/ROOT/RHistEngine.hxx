@@ -14,6 +14,8 @@
 
 #include <array>
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <tuple>
 #include <type_traits>
@@ -24,6 +26,14 @@ class TBuffer;
 
 namespace ROOT {
 namespace Experimental {
+
+// forward declarations for friend declaration
+template <typename BinContentType>
+class RHistEngine;
+namespace Internal {
+template <typename T, std::size_t N>
+static void SetBinContent(RHistEngine<T> &hist, const std::array<RBinIndex, N> &indices, const T &value);
+} // namespace Internal
 
 /**
 A histogram data structure to bin data along multiple dimensions.
@@ -57,6 +67,9 @@ Feedback is welcome!
 */
 template <typename BinContentType>
 class RHistEngine final {
+   template <typename T, std::size_t N>
+   friend void Internal::SetBinContent(RHistEngine<T> &, const std::array<RBinIndex, N> &, const T &);
+
    /// The axis configuration for this histogram. Relevant methods are forwarded from the public interface.
    Internal::RAxes fAxes;
    /// The bin contents for this histogram
@@ -76,10 +89,9 @@ public:
    /// \param[in] nNormalBins the number of normal bins, must be > 0
    /// \param[in] interval the axis interval (lower end inclusive, upper end exclusive)
    /// \par See also
-   /// the
-   /// \ref RRegularAxis::RRegularAxis(std::size_t nNormalBins, std::pair<double, double> interval, bool enableFlowBins)
-   /// "constructor of RRegularAxis"
-   RHistEngine(std::size_t nNormalBins, std::pair<double, double> interval)
+   /// the \ref RRegularAxis::RRegularAxis(std::uint64_t nNormalBins, std::pair<double, double> interval, bool
+   /// enableFlowBins) "constructor of RRegularAxis"
+   RHistEngine(std::uint64_t nNormalBins, std::pair<double, double> interval)
       : RHistEngine({RRegularAxis(nNormalBins, interval)})
    {
    }
@@ -88,27 +100,27 @@ public:
    ///
    /// Copying all bin contents can be an expensive operation, depending on the number of bins. If required, users can
    /// explicitly call Clone().
-   RHistEngine(const RHistEngine<BinContentType> &) = delete;
+   RHistEngine(const RHistEngine &) = delete;
    /// Efficiently move construct a histogram engine.
    ///
    /// After this operation, the moved-from object is invalid.
-   RHistEngine(RHistEngine<BinContentType> &&) = default;
+   RHistEngine(RHistEngine &&) = default;
 
    /// The copy assignment operator is deleted.
    ///
    /// Copying all bin contents can be an expensive operation, depending on the number of bins. If required, users can
    /// explicitly call Clone().
-   RHistEngine<BinContentType> &operator=(const RHistEngine<BinContentType> &) = delete;
+   RHistEngine &operator=(const RHistEngine &) = delete;
    /// Efficiently move a histogram engine.
    ///
    /// After this operation, the moved-from object is invalid.
-   RHistEngine<BinContentType> &operator=(RHistEngine<BinContentType> &&) = default;
+   RHistEngine &operator=(RHistEngine &&) = default;
 
    ~RHistEngine() = default;
 
    const std::vector<RAxisVariant> &GetAxes() const { return fAxes.Get(); }
    std::size_t GetNDimensions() const { return fAxes.GetNDimensions(); }
-   std::size_t GetTotalNBins() const { return fBinContents.size(); }
+   std::uint64_t GetTotalNBins() const { return fBinContents.size(); }
 
    /// Get the content of a single bin.
    ///
@@ -175,13 +187,28 @@ public:
    /// Throws an exception if the axes configurations are not identical.
    ///
    /// \param[in] other another histogram
-   void Add(const RHistEngine<BinContentType> &other)
+   void Add(const RHistEngine &other)
    {
       if (fAxes != other.fAxes) {
          throw std::invalid_argument("axes configurations not identical in Add");
       }
       for (std::size_t i = 0; i < fBinContents.size(); i++) {
          fBinContents[i] += other.fBinContents[i];
+      }
+   }
+
+   /// Add all bin contents of another histogram using atomic instructions.
+   ///
+   /// Throws an exception if the axes configurations are not identical.
+   ///
+   /// \param[in] other another histogram that must not be modified during the operation
+   void AddAtomic(const RHistEngine &other)
+   {
+      if (fAxes != other.fAxes) {
+         throw std::invalid_argument("axes configurations not identical in AddAtomic");
+      }
+      for (std::size_t i = 0; i < fBinContents.size(); i++) {
+         Internal::AtomicAdd(&fBinContents[i], other.fBinContents[i]);
       }
    }
 
@@ -198,9 +225,9 @@ public:
    /// Copying all bin contents can be an expensive operation, depending on the number of bins.
    ///
    /// \return the cloned object
-   RHistEngine<BinContentType> Clone() const
+   RHistEngine Clone() const
    {
-      RHistEngine<BinContentType> h(fAxes.Get());
+      RHistEngine h(fAxes.Get());
       for (std::size_t i = 0; i < fBinContents.size(); i++) {
          h.fBinContents[i] = fBinContents[i];
       }
@@ -281,6 +308,36 @@ public:
       }
    }
 
+   /// Fill an entry into the histogram with a user-defined weight.
+   ///
+   /// This overload is only available for user-defined bin content types.
+   ///
+   /// If one of the arguments is outside the corresponding axis and flow bins are disabled, the entry will be silently
+   /// discarded.
+   ///
+   /// Throws an exception if the number of arguments does not match the axis configuration, or if an argument cannot be
+   /// converted for the axis type at run-time.
+   ///
+   /// \param[in] args the arguments for each axis
+   /// \param[in] weight the weight for this entry
+   template <typename... A, typename W>
+   void Fill(const std::tuple<A...> &args, const W &weight)
+   {
+      static_assert(std::is_class_v<BinContentType>,
+                    "user-defined weight types are only supported for user-defined bin content types");
+
+      // We could rely on RAxes::ComputeGlobalIndex to check the number of arguments, but its exception message might
+      // be confusing for users.
+      if (sizeof...(A) != GetNDimensions()) {
+         throw std::invalid_argument("invalid number of arguments to Fill");
+      }
+      RLinearizedIndex index = fAxes.ComputeGlobalIndexImpl<sizeof...(A)>(args);
+      if (index.fValid) {
+         assert(index.fIndex < fBinContents.size());
+         fBinContents[index.fIndex] += weight;
+      }
+   }
+
    /// Fill an entry into the histogram.
    ///
    /// \code
@@ -326,9 +383,129 @@ public:
       }
    }
 
+   /// Fill an entry into the histogram using atomic instructions.
+   ///
+   /// \param[in] args the arguments for each axis
+   /// \see Fill(const std::tuple<A...> &args)
+   template <typename... A>
+   void FillAtomic(const std::tuple<A...> &args)
+   {
+      // We could rely on RAxes::ComputeGlobalIndex to check the number of arguments, but its exception message might
+      // be confusing for users.
+      if (sizeof...(A) != GetNDimensions()) {
+         throw std::invalid_argument("invalid number of arguments to Fill");
+      }
+      RLinearizedIndex index = fAxes.ComputeGlobalIndexImpl<sizeof...(A)>(args);
+      if (index.fValid) {
+         assert(index.fIndex < fBinContents.size());
+         Internal::AtomicInc(&fBinContents[index.fIndex]);
+      }
+   }
+
+   /// Fill an entry into the histogram with a weight using atomic instructions.
+   ///
+   /// This overload is not available for integral bin content types (see \ref SupportsWeightedFilling).
+   ///
+   /// \param[in] args the arguments for each axis
+   /// \param[in] weight the weight for this entry
+   /// \see Fill(const std::tuple<A...> &args, RWeight weight)
+   template <typename... A>
+   void FillAtomic(const std::tuple<A...> &args, RWeight weight)
+   {
+      static_assert(SupportsWeightedFilling, "weighted filling is not supported for integral bin content types");
+
+      // We could rely on RAxes::ComputeGlobalIndex to check the number of arguments, but its exception message might
+      // be confusing for users.
+      if (sizeof...(A) != GetNDimensions()) {
+         throw std::invalid_argument("invalid number of arguments to Fill");
+      }
+      RLinearizedIndex index = fAxes.ComputeGlobalIndexImpl<sizeof...(A)>(args);
+      if (index.fValid) {
+         assert(index.fIndex < fBinContents.size());
+         Internal::AtomicAdd(&fBinContents[index.fIndex], weight.fValue);
+      }
+   }
+
+   /// Fill an entry into the histogram with a user-defined weight using atomic instructions.
+   ///
+   /// This overload is only available for user-defined bin content types.
+   ///
+   /// \param[in] args the arguments for each axis
+   /// \param[in] weight the weight for this entry
+   /// \see Fill(const std::tuple<A...> &args, const W &weight)
+   template <typename... A, typename W>
+   void FillAtomic(const std::tuple<A...> &args, const W &weight)
+   {
+      static_assert(std::is_class_v<BinContentType>,
+                    "user-defined weight types are only supported for user-defined bin content types");
+
+      // We could rely on RAxes::ComputeGlobalIndex to check the number of arguments, but its exception message might
+      // be confusing for users.
+      if (sizeof...(A) != GetNDimensions()) {
+         throw std::invalid_argument("invalid number of arguments to Fill");
+      }
+      RLinearizedIndex index = fAxes.ComputeGlobalIndexImpl<sizeof...(A)>(args);
+      if (index.fValid) {
+         assert(index.fIndex < fBinContents.size());
+         Internal::AtomicAdd(&fBinContents[index.fIndex], weight);
+      }
+   }
+
+   /// Fill an entry into the histogram using atomic instructions.
+   ///
+   /// \param[in] args the arguments for each axis
+   /// \see Fill(const A &...args)
+   template <typename... A>
+   void FillAtomic(const A &...args)
+   {
+      auto t = std::forward_as_tuple(args...);
+      if constexpr (std::is_same_v<typename Internal::LastType<A...>::type, RWeight>) {
+         static_assert(SupportsWeightedFilling, "weighted filling is not supported for integral bin content types");
+         static constexpr std::size_t N = sizeof...(A) - 1;
+         if (N != fAxes.GetNDimensions()) {
+            throw std::invalid_argument("invalid number of arguments to Fill");
+         }
+         RWeight weight = std::get<N>(t);
+         RLinearizedIndex index = fAxes.ComputeGlobalIndexImpl<N>(t);
+         if (index.fValid) {
+            assert(index.fIndex < fBinContents.size());
+            Internal::AtomicAdd(&fBinContents[index.fIndex], weight.fValue);
+         }
+      } else {
+         FillAtomic(t);
+      }
+   }
+
+   /// Scale all histogram bin contents.
+   ///
+   /// This method is not available for integral bin content types.
+   ///
+   /// \param[in] factor the scale factor
+   void Scale(double factor)
+   {
+      static_assert(!std::is_integral_v<BinContentType>, "scaling is not supported for integral bin content types");
+      for (std::size_t i = 0; i < fBinContents.size(); i++) {
+         fBinContents[i] *= factor;
+      }
+   }
+
    /// %ROOT Streamer function to throw when trying to store an object of this class.
    void Streamer(TBuffer &) { throw std::runtime_error("unable to store RHistEngine"); }
 };
+
+namespace Internal {
+/// %Internal function to set the content of a single bin.
+template <typename T, std::size_t N>
+static void SetBinContent(RHistEngine<T> &hist, const std::array<RBinIndex, N> &indices, const T &value)
+{
+   RLinearizedIndex index = hist.fAxes.ComputeGlobalIndex(indices);
+   if (!index.fValid) {
+      throw std::invalid_argument("bin not found in SetBinContent");
+   }
+   assert(index.fIndex < hist.fBinContents.size());
+   hist.fBinContents[index.fIndex] = value;
+}
+} // namespace Internal
 
 } // namespace Experimental
 } // namespace ROOT

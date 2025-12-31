@@ -71,7 +71,7 @@ TEST(TTabComTests, CompleteTH1)
       // FIXME: See ROOT-10989
       " TH1DModel"
 #endif
-      " TH1Editor TH1F TH1I TH1K TH1L TH1S";
+      " TH1Editor TH1F TH1I TH1L TH1S";
 
    ASSERT_STREQ(expected.c_str(), GetCompletions("TH1").c_str());
 }
@@ -95,8 +95,13 @@ TEST(TTabComTests, CompleteTProfile)
 
 TEST(TTabComTests, CompleteTObj)
 {
-   std::string expected = "TObjArray TObjArrayIter TObjLink TObjOptLink TObjString"
-      " TObject TObjectRefSpy TObjectSpy TObjectTable";
+   #ifdef R__USE_CXXMODULES
+   std::string expected = "TObjArray TObjArrayIter TObjLink TObjLinkPtr_t TObjOptLink"
+      " TObjString TObject TObjectRefSpy TObjectSpy TObjectTable";
+   #else
+   std::string expected = "TObjArray TObjArrayIter TObjLink TObjOptLink"
+      " TObjString TObject TObjectRefSpy TObjectSpy TObjectTable";
+   #endif
    // FIXME: See ROOT-10989
    ASSERT_STREQ(expected.c_str(), GetCompletions("TObj",
                                                  /*ignore=*/{"TObjectDisplayItem", "TObjectDrawable", "TObjectHolder",

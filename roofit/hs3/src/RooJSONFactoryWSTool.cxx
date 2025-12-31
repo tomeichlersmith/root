@@ -160,12 +160,6 @@ struct Var {
     * @param n Number of bins.
     */
    Var(int n) : nbins(n), min(0), max(n) {}
-
-   /**
-    * @brief Constructor for Var from JSONNode.
-    * @param val JSONNode containing variable information.
-    */
-   Var(const JSONNode &val);
 };
 
 /**
@@ -255,34 +249,6 @@ JSONNode const *getVariablesNode(JSONNode const &rootNode)
    if (out == nullptr)
       return nullptr;
    return &((*out)["parameters"]);
-}
-
-Var::Var(const JSONNode &val)
-{
-   if (val.find("edges")) {
-      for (auto const &child : val.children()) {
-         this->edges.push_back(child.val_double());
-      }
-      this->nbins = this->edges.size();
-      this->min = this->edges[0];
-      this->max = this->edges[this->nbins - 1];
-   } else {
-      if (!val.find("nbins")) {
-         this->nbins = 1;
-      } else {
-         this->nbins = val["nbins"].val_int();
-      }
-      if (!val.find("min")) {
-         this->min = 0;
-      } else {
-         this->min = val["min"].val_double();
-      }
-      if (!val.find("max")) {
-         this->max = 1;
-      } else {
-         this->max = val["max"].val_double();
-      }
-   }
 }
 
 std::string genPrefix(const JSONNode &p, bool trailing_underscore)
@@ -483,18 +449,13 @@ void exportAttributes(const RooAbsArg *arg, JSONNode &rootnode)
  *
  * @param ws The RooWorkspace in which the observables will be created.
  * @param node The JSONNode containing information about the observables to be created.
- * @param out The RooArgSet to which the created observables will be added.
+ * @param out The RooAbsCollection to which the created observables will be added.
  * @return void
  */
-void getObservables(RooWorkspace const &ws, const JSONNode &node, RooArgSet &out)
+void getObservables(RooWorkspace const &ws, const JSONNode &node, RooAbsCollection &out)
 {
-   std::map<std::string, Var> vars;
    for (const auto &p : node["axes"].children()) {
-      vars.emplace(RooJSONFactoryWSTool::name(p), Var(p));
-   }
-
-   for (auto v : vars) {
-      std::string name(v.first);
+      std::string name(RooJSONFactoryWSTool::name(p));
       if (ws.var(name)) {
          out.add(*ws.var(name));
       } else {
@@ -528,9 +489,9 @@ std::unique_ptr<RooAbsData> loadData(const JSONNode &p, RooWorkspace &workspace)
       return RooJSONFactoryWSTool::readBinnedData(p, name, RooJSONFactoryWSTool::readAxes(p));
    } else if (type == "unbinned") {
       // unbinned
-      RooArgSet vars;
-      getObservables(workspace, p, vars);
-      RooArgList varlist(vars);
+      RooArgList varlist;
+      getObservables(workspace, p, varlist);
+      RooArgSet vars(varlist);
       auto data = std::make_unique<RooDataSet>(name, name, vars, RooFit::WeightVar());
       auto &coords = p["entries"];
       if (!coords.is_seq()) {
@@ -1004,7 +965,7 @@ RooAbsReal *RooJSONFactoryWSTool::requestImpl<RooAbsReal>(const std::string &obj
  * @param node The JSONNode to which the variable will be exported.
  * @return void
  */
-void RooJSONFactoryWSTool::exportVariable(const RooAbsArg *v, JSONNode &node)
+void RooJSONFactoryWSTool::exportVariable(const RooAbsArg *v, JSONNode &node, bool storeConstant, bool storeBins)
 {
    auto *cv = dynamic_cast<const RooConstVar *>(v);
    auto *rrv = dynamic_cast<const RooRealVar *>(v);
@@ -1016,11 +977,6 @@ void RooJSONFactoryWSTool::exportVariable(const RooAbsArg *v, JSONNode &node)
       return;
    }
 
-   // this variable was already exported
-   if (findNamedChild(node, v->GetName())) {
-      return;
-   }
-
    JSONNode &var = appendNamedChild(node, v->GetName());
 
    if (cv) {
@@ -1028,10 +984,10 @@ void RooJSONFactoryWSTool::exportVariable(const RooAbsArg *v, JSONNode &node)
       var["const"] << true;
    } else if (rrv) {
       var["value"] << rrv->getVal();
-      if (rrv->isConstant()) {
+      if (rrv->isConstant() && storeConstant) {
          var["const"] << rrv->isConstant();
       }
-      if (rrv->getBins() != 100) {
+      if (rrv->getBins() != 100 && storeBins) {
          var["nbins"] << rrv->getBins();
       }
       _domains->readVariable(*rrv);
@@ -1048,12 +1004,12 @@ void RooJSONFactoryWSTool::exportVariable(const RooAbsArg *v, JSONNode &node)
  * @param n The JSONNode to which the variables will be exported.
  * @return void
  */
-void RooJSONFactoryWSTool::exportVariables(const RooArgSet &allElems, JSONNode &n)
+void RooJSONFactoryWSTool::exportVariables(const RooArgSet &allElems, JSONNode &n, bool storeConstant, bool storeBins)
 {
    // export a list of RooRealVar objects
    n.set_seq();
    for (RooAbsArg *arg : allElems) {
-      exportVariable(arg, n);
+      exportVariable(arg, n, storeConstant, storeBins);
    }
 }
 
@@ -1114,7 +1070,7 @@ void RooJSONFactoryWSTool::exportObject(RooAbsArg const &func, std::set<std::str
       // categories are created by the respective RooSimultaneous, so we're skipping the export here
       return;
    } else if (dynamic_cast<RooRealVar const *>(&func) || dynamic_cast<RooConstVar const *>(&func)) {
-      exportVariable(&func, *_varsNode);
+      exportVariable(&func, *_varsNode, true, false);
       return;
    }
 
@@ -1598,7 +1554,7 @@ void RooJSONFactoryWSTool::exportData(RooAbsData const &data)
 
    // this really is an unbinned dataset
    output["type"] << "unbinned";
-   exportVariables(variables, output["axes"]);
+   exportVariables(variables, output["axes"], false, true);
    auto &coords = output["entries"].set_seq();
    std::vector<double> weightVals;
    bool hasNonUnityWeights = false;
@@ -1606,10 +1562,6 @@ void RooJSONFactoryWSTool::exportData(RooAbsData const &data)
       data.get(i);
       coords.append_child().fill_seq(variables, [](auto x) { return static_cast<RooRealVar *>(x)->getVal(); });
       std::string datasetName = data.GetName();
-      /*if (datasetName.find("combData_ZvvH126.5") != std::string::npos) {
-         file << dynamic_cast<RooAbsReal *>(data.get(i)->find("atlas_invMass_PttEtaConvVBFCat1"))->getVal() <<
-      std::endl;
-      }*/
       if (data.isWeighted()) {
          weightVals.push_back(data.weight());
          if (data.weight() != 1.)
@@ -1619,7 +1571,6 @@ void RooJSONFactoryWSTool::exportData(RooAbsData const &data)
    if (data.isWeighted() && hasNonUnityWeights) {
       output["weights"].fill_seq(weightVals);
    }
-   // file.close();
 }
 
 /**
@@ -2004,7 +1955,8 @@ void RooJSONFactoryWSTool::exportAllObjects(JSONNode &n)
       snapshotSorted.sort();
       std::string name(snsh->GetName());
       if (name != "default_values") {
-         this->exportVariables(snapshotSorted, appendNamedChild(n["parameter_points"], name)["parameters"]);
+         this->exportVariables(snapshotSorted, appendNamedChild(n["parameter_points"], name)["parameters"], true,
+                               false);
       }
    }
    _varsNode = nullptr;
@@ -2284,8 +2236,14 @@ void RooJSONFactoryWSTool::importAllNodes(const JSONNode &n)
    combineDatasets(*_rootnodeInput, datasets);
 
    for (auto const &d : datasets) {
-      if (d)
+      if (d) {
          _workspace.import(*d);
+         for (auto const &obs : *d->get()) {
+            if (auto *rrv = dynamic_cast<RooRealVar *>(obs)) {
+               _workspace.var(rrv->GetName())->setBinning(rrv->getBinning());
+            }
+         }
+      }
    }
 
    _rootnodeInput = nullptr;
@@ -2508,6 +2466,10 @@ RooWorkspace RooJSONFactoryWSTool::cleanWS(const RooWorkspace &ws, bool onlyMode
       tmpWS.import(*obj);
    }
 
+   for (auto *obj : ws.allResolutionModels()) {
+      tmpWS.import(*obj);
+   }
+
    /*
    if (auto* mc = dynamic_cast<RooStats::ModelConfig*>(obj)) {
          // Import the PDF
@@ -2583,6 +2545,12 @@ RooWorkspace RooJSONFactoryWSTool::sanitizeWS(const RooWorkspace &ws)
       }
    }
 
+   // Resolution Models
+   for (auto *obj : tmpWS.allResolutionModels()) {
+      if (!isValidName(obj->GetName())) {
+         obj->SetName(sanitizeName(obj->GetName()).c_str());
+      }
+   }
    // Datasets
    for (auto *data : tmpWS.allData()) {
       // Sanitize dataset name

@@ -92,6 +92,7 @@ set(py_sources
   ROOT/_pythonization/_rvec.py
   ROOT/_pythonization/_stl_vector.py
   ROOT/_pythonization/_tarray.py
+  ROOT/_pythonization/_tbrowser.py
   ROOT/_pythonization/_tclass.py
   ROOT/_pythonization/_tclonesarray.py
   ROOT/_pythonization/_tcollection.py
@@ -109,6 +110,7 @@ set(py_sources
   ROOT/_pythonization/_tfile.py
   ROOT/_pythonization/_tfilemerger.py
   ROOT/_pythonization/_tformula.py
+  ROOT/_pythonization/_tcanvas.py
   ROOT/_pythonization/_tgraph.py
   ROOT/_pythonization/_tgraph2d.py
   ROOT/_pythonization/_th1.py
@@ -134,7 +136,6 @@ set(cpp_sources
     src/RPyROOTApplication.cxx
     src/GenericPyz.cxx
     src/TClassPyz.cxx
-    src/TObjectPyz.cxx
     src/TTreePyz.cxx
     src/CPPInstancePyz.cxx
     src/TPyDispatcher.cxx
@@ -238,7 +239,8 @@ install(TARGETS ${libname} EXPORT ${CMAKE_PROJECT_NAME}Exports
 # Install Python sources and bytecode
 install(DIRECTORY ${localruntimedir}/ROOT
         DESTINATION ${CMAKE_INSTALL_PYTHONDIR}
-        COMPONENT libraries)
+        COMPONENT libraries
+        PATTERN *.so EXCLUDE)
 
 # Install headers required by pythonizations
 install(FILES ${PYROOT_EXTRA_HEADERS}

@@ -1,11 +1,8 @@
-find_package(ROOT REQUIRED CONFIG)
-
 if(MSVC)
   set(CMAKE_SKIP_TEST_ALL_DEPENDENCY TRUE)
   set(CMAKE_SUPPRESS_REGENERATION TRUE)
   set(libsuffix .dll)
   set(exesuffix .exe)
-  set(CMAKE_CXX_FLAGS "/nologo /Zc:__cplusplus /MD /GR /EHsc- /W3 /D_WIN32")
   set(grep_cmd "findstr")
 
   set(build_config "--config $<CONFIG>")
@@ -24,7 +21,6 @@ if(MSVC)
     set(WILLFAIL_ON_WIN32 WILLFAIL)
   endif()
 
-  set(CMAKE_CXX_FLAGS ${ROOT_CXX_FLAGS})
   # ROOT_BINDIR is set by ROOTConfig.cmake
   set(ROOT_CONFIG_EXECUTABLE ${ROOT_BINDIR}/root-config.bat)
   execute_process(COMMAND ${ROOT_CONFIG_EXECUTABLE} "--prefix" OUTPUT_VARIABLE ROOTSYS RESULT_VARIABLE RETVAR OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -53,12 +49,13 @@ else()
 
   # root-config --prefix helps to retrieve ROOTSYS env variable.
   # ROOT_BINDIR is set by ROOTConfig.cmake
-  find_program(ROOT_CONFIG_EXECUTABLE root-config PATHS ${ROOT_BINDIR})
-  if(NOT ROOT_CONFIG_EXECUTABLE)
-    message(ERROR "root-config is not found, please rerun configuration step.")
+  set(ROOT_CONFIG_EXECUTABLE ${ROOT_BINDIR}/root-config)
+  if(NOT EXISTS ${ROOT_CONFIG_EXECUTABLE})
+    message(FATAL_ERROR "root-config was not found in ${ROOT_CONFIG_EXECUTABLE}.")
   endif()
-  execute_process(COMMAND ${ROOT_CONFIG_EXECUTABLE} "--prefix" OUTPUT_VARIABLE ROOTSYS RESULT_VARIABLE RETVAR OUTPUT_STRIP_TRAILING_WHITESPACE)
-  set(ROOTSYS ${ROOTSYS} CACHE INTERNAL "")
+  if(NOT IS_DIRECTORY ${ROOTSYS})
+    message(FATAL_ERROR "ROOTSYS should be set before configuring roottest.")
+  endif()
   execute_process(COMMAND ${ROOT_CONFIG_EXECUTABLE} "--tutdir" OUTPUT_VARIABLE ROOT_TUTORIALS_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
   set(ROOT_LIBRARIES Core RIO Net Hist Gpad Tree Rint Matrix MathCore)
   set(ROOT_root_CMD ${ROOTSYS}/bin/root.exe)
@@ -90,45 +87,28 @@ else()
 endif()
 
 # Setup environment.
-set(ROOTTEST_ENV_PATH ${ROOT_BINDIR})
-if(MSVC)
-  set(ROOTTEST_ENV_PYTHONPATH ${ROOT_BINDIR})
-else()
-  set(ROOTTEST_ENV_PYTHONPATH ${ROOT_LIBRARY_DIR})
-endif()
-set(ROOTTEST_ENV_EXTRA)
-
-if(MSVC)
-  set(ROOTTEST_ENVIRONMENT
-      PYTHONPATH=${ROOTTEST_ENV_PYTHONPATH})
-else()
-  # `PYTHONPATH=...:` (trailing `:`) kills roottest/python/stl/PyROOT_stltests.py.
-  string(REGEX REPLACE ":$" "" TESTPYTHONPATH "${ROOTTEST_ENV_PYTHONPATH}:$ENV{PYTHONPATH}")
-  set(ROOTTEST_ENVIRONMENT
-      PATH=${ROOTTEST_ENV_PATH}:$ENV{PATH}
-      PYTHONPATH=${TESTPYTHONPATH})
-  if (gnuinstall)
-    set(ROOTTEST_ENVIRONMENT ${ROOTTEST_ENVIRONMENT} ROOTIGNOREPREFIX=1)
-  endif()
+if (gnuinstall)
+  set(ROOTTEST_ENVIRONMENT ROOTIGNOREPREFIX=1)
 endif()
 
 # Set some variables that customizes the behaviour of the ROOT macros
 set(CMAKE_ROOTTEST_DICT ON)
 
 # Set the CMake module path. Here are all the custom CMake modules.
-set(CMAKE_MODULE_PATH "${CMAKE_MODULE_PATH};${ROOT_SOURCE_DIR}/roottest/cmake/modules")
+list(APPEND CMAKE_MODULE_PATH "${ROOT_SOURCE_DIR}/roottest/cmake/modules")
 
 #---Set flag for PyROOT tests that are expected to fail
-if(ROOT_pyroot_FOUND)
+if(pyroot)
   set(PYTESTS_WILLFAIL WILLFAIL)
 endif()
 
 # Find OpenGL
 find_library(OPENGL_gl_LIBRARY NAMES GL)
 
-# Setup standard includes / links.
-include_directories(${ROOT_INCLUDE_DIRS} ${ROOT_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
-link_directories(${ROOT_LIBRARY_DIR})
+# Set global include dirs and library dirs for roottest.
+# These are picked up in the old-style dictionary generation and when standard CMake targets are created.
+include_directories(${ROOTSYS}/include ${CMAKE_CURRENT_SOURCE_DIR})
+link_directories(${ROOTSYS}/lib)
 set(CMAKE_MACOSX_RPATH TRUE)              # use RPATH for MacOSX
 
 include(RoottestCTest)

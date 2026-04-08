@@ -11,7 +11,7 @@ include(CTest)
 
 if(BUILD_TESTING)
   add_test(NAME run-hsimple
-    COMMAND ${ROOT_BINDIR}/root.exe -b -q -l -e ".x ${CMAKE_SOURCE_DIR}/../../tutorials/hsimple.C" -e "return"
+    COMMAND ${ROOT_BINDIR}/root.exe -b -q -e ".x ${CMAKE_SOURCE_DIR}/../../tutorials/hsimple.C" -e "return"
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
   add_test(NAME read-hsimple
     COMMAND $<TARGET_FILE:readHSimple>
@@ -19,7 +19,7 @@ if(BUILD_TESTING)
   set_tests_properties(run-hsimple   PROPERTIES FIXTURES_SETUP    HSIMPLE)
   set_tests_properties(read-hsimple  PROPERTIES FIXTURES_REQUIRED HSIMPLE)
   if(ROOT_pyroot_FOUND)
-    find_package(Python3 3.9 REQUIRED)
+    find_package(Python3 3.10 REQUIRED)
     # Need to duplicate the import ROOT test because the PASS_REGULAR_EXPRESSION
     # property will disable checking the exit code of the test so import ROOT
     # might fail but ctest would not report it

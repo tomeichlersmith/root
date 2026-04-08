@@ -29,8 +29,8 @@
 #pragma link C++ class TNetFile;
 #pragma link C++ class TNetFileStager;
 #pragma link C++ class TNetSystem;
-#pragma link C++ class TWebFile;
-#pragma link C++ class TWebSystem;
+#pragma link C++ class ROOT::Deprecated::TWebFile;
+#pragma link C++ class ROOT::Deprecated::TWebSystem;
 #pragma link C++ class TFTP;
 #pragma link C++ class TSQLServer;
 #pragma link C++ class TSQLResult;
@@ -55,8 +55,8 @@
 #pragma link C++ class TParallelMergingFile+;
 
 #ifdef R__SSL
-#pragma link C++ class TS3HTTPRequest+;
-#pragma link C++ class TS3WebFile+;
+#pragma link C++ class ROOT::Deprecated::TS3HTTPRequest+;
+#pragma link C++ class ROOT::Deprecated::TS3WebFile+;
 #pragma link C++ class TSSLSocket;
 #endif
 

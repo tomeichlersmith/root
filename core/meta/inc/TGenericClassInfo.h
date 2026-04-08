@@ -21,6 +21,7 @@
 #include "TSchemaHelper.h"
 #include <vector>
 #include <string>
+#include <unordered_map>
 
 // Forward declarations
 class TVirtualIsAProxy;
@@ -67,11 +68,13 @@ namespace ROOT {
       TVirtualCollectionProxy    *fCollectionProxy;
       Int_t                       fSizeof;
       Int_t                       fPragmaBits;
+      std::string                 fRNTupleSoARecord;
       Detail::TCollectionProxyInfo *fCollectionProxyInfo;
       Detail::TCollectionProxyInfo *fCollectionStreamerInfo;
       std::vector<ROOT::Internal::TSchemaHelper>  fReadRules;
       std::vector<ROOT::Internal::TSchemaHelper>  fReadRawRules;
       std::vector<ROOT::TClassAlt*>               fAlternate;
+      std::unordered_map<std::string, TMemberStreamer *> fAdoptedMemberStreamers;
 
    public:
       TGenericClassInfo(const char *fullClassname,
@@ -118,6 +121,7 @@ namespace ROOT {
       TClass                           *IsA(const void *obj);
 
       void                              AdoptAlternate(ROOT::TClassAlt *alt);
+      bool                              AdoptMemberStreamer(const char *name, TMemberStreamer *strm);
       Short_t                           AdoptStreamer(TClassStreamer*);
       Short_t                           AdoptCollectionProxy(TVirtualCollectionProxy*);
       void                              AdoptCollectionProxyInfo(Detail::TCollectionProxyInfo*);
@@ -139,6 +143,7 @@ namespace ROOT {
       void                              SetStreamerFunc(ClassStreamerFunc_t);
       void                              SetConvStreamerFunc(ClassConvStreamerFunc_t);
       Short_t                           SetVersion(Short_t version);
+      void                              SetRNTupleSoARecord(const std::string &recordName);
 
       //   protected:
    private:

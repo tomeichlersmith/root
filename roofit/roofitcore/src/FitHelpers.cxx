@@ -229,7 +229,7 @@ int calcSumW2CorrectedCovariance(RooAbsReal const &pdf, RooMinimizer &minimizer,
 /// that also should be taken as the default values for RooAbsPdf::fitTo.
 struct MinimizerConfig {
    double recoverFromNaN = 10.;
-   int optConst = 2;
+   int optConst = 0;
    int verbose = 0;
    int doSave = 0;
    int doTimer = 0;
@@ -930,6 +930,7 @@ std::unique_ptr<RooAbsReal> createChi2(RooAbsReal &real, RooAbsData &data, const
 
    pc.defineInt("numcpu", "NumCPU", 0, 1);
    pc.defineInt("verbose", "Verbose", 0, 0);
+   pc.defineString("rangeName", "RangeWithName", 0, "", true);
 
    RooAbsTestStatistic::Configuration cfg;
 
@@ -962,6 +963,10 @@ std::unique_ptr<RooAbsReal> createChi2(RooAbsReal &real, RooAbsData &data, const
 
       const char *rangeName = pc.getString("rangeName", nullptr, true);
       const char *addCoefRangeName = pc.getString("addCoefRange", nullptr, true);
+      int splitRange = pc.getInt("splitRange");
+
+      // Set the fitrange attribute of th PDF, add observables ranges for plotting
+      resetFitrangeAttributes(real, data, baseName, rangeName, splitRange);
 
       cfg.rangeName = rangeName ? rangeName : "";
       cfg.nCPU = pc.getInt("numcpu");
@@ -970,7 +975,7 @@ std::unique_ptr<RooAbsReal> createChi2(RooAbsReal &real, RooAbsData &data, const
       cfg.cloneInputData = false;
       cfg.integrateOverBinsPrecision = pc.getDouble("integrate_bins");
       cfg.addCoefRangeName = addCoefRangeName ? addCoefRangeName : "";
-      cfg.splitCutRange = static_cast<bool>(pc.getInt("split_range"));
+      cfg.splitCutRange = static_cast<bool>(splitRange);
       auto chi2 = std::make_unique<RooChi2Var>(baseName.c_str(), baseName.c_str(), real,
                                                static_cast<RooDataHist &>(data), extended, etype, cfg);
 
@@ -980,7 +985,6 @@ std::unique_ptr<RooAbsReal> createChi2(RooAbsReal &real, RooAbsData &data, const
    } else {
       pc.defineInt("integrate", "Integrate", 0, 0);
       pc.defineObject("yvar", "YVar", 0, nullptr);
-      pc.defineString("rangeName", "RangeWithName", 0, "", true);
       pc.defineInt("interleave", "NumCPU", 1, 0);
 
       // Process and check varargs

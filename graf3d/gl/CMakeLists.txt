@@ -209,8 +209,10 @@ ROOT_STANDARD_LIBRARY_PACKAGE(RGL
     OpenGL::GLU
     ${FTGL_LIBRARIES}
     ${GL2PS_LIBRARIES}
+    Freetype::Freetype
+    ZLIB::ZLIB
     ${X11_LIBRARIES}
-    GLEW::GLEW
+    ROOTGlad
   DEPENDENCIES
     Hist
     Gui
@@ -224,18 +226,12 @@ ROOT_STANDARD_LIBRARY_PACKAGE(RGL
 target_include_directories(RGL PRIVATE
      ${OPENGL_INCLUDE_DIR}
      ${FTGL_INCLUDE_DIR}
-     ${FREETYPE_INCLUDE_DIRS}
-     ${GLEW_INCLUDE_DIRS}
 )
 
 if(builtin_gl2ps)
   target_include_directories(RGL PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/gl2ps)
 else()
   target_include_directories(RGL PRIVATE ${GL2PS_INCLUDE_DIRS})
-endif()
-
-if(MSVC AND builtin_glew)
-  target_compile_definitions (RGL PRIVATE "GLEW_STATIC")
 endif()
 
 if(MACOSX_GLU_DEPRECATED)

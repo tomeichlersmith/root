@@ -281,7 +281,11 @@ namespace Internal {
          fClass->SetConvStreamerFunc(fConvStreamerFunc);
          fClass->SetMerge(fMerge);
          fClass->SetResetAfterMerge(fResetAfterMerge);
-         fClass->AdoptStreamer(fStreamer); fStreamer = nullptr;
+         fClass->AdoptStreamer(fStreamer);
+         fStreamer = nullptr;
+         for (const auto &[name, strm] : fAdoptedMemberStreamers)
+            fClass->AdoptMemberStreamer(name.c_str(), strm);
+         fAdoptedMemberStreamers.clear();
          // If IsZombie is true, something went wrong and we will not be
          // able to properly copy the collection proxy
          if (!fClass->IsZombie()) {
@@ -309,6 +313,11 @@ namespace Internal {
             } else if (fPragmaBits & TClassTable::kNtplForceStreamerMode) {
                fClass->GetAttributeMap()->AddProperty("rntuple.streamerMode", "true");
             }
+         }
+
+         if (!fRNTupleSoARecord.empty()) {
+            fClass->CreateAttributeMap();
+            fClass->GetAttributeMap()->AddProperty("rntuple.SoARecord", fRNTupleSoARecord.c_str());
          }
       }
       return fClass;
@@ -429,9 +438,31 @@ namespace Internal {
       return version;
    }
 
+   void TGenericClassInfo::SetRNTupleSoARecord(const std::string &recordName)
+   {
+      fRNTupleSoARecord = recordName;
+   }
+
    void TGenericClassInfo::AdoptAlternate(ROOT::TClassAlt *alt)
    {
       fAlternate.push_back(alt);
+   }
+
+   /// Returns false if the member streamer could not be adopted (this happens if the underlying TClass had its
+   /// StreamerInfo compiled already).
+   bool TGenericClassInfo::AdoptMemberStreamer(const char *name, TMemberStreamer *strm)
+   {
+      if (fClass) {
+         assert(fAdoptedMemberStreamers.empty());
+         return fClass->AdoptMemberStreamer(name, strm);
+      }
+
+      auto [it, inserted] = fAdoptedMemberStreamers.emplace(name, strm);
+      if (!inserted) {
+         delete it->second;
+         it->second = strm;
+      }
+      return true;
    }
 
    void TGenericClassInfo::AdoptCollectionProxyInfo(TCollectionProxyInfo *info)

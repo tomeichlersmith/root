@@ -541,6 +541,9 @@ int RooMinimizer::getPrintLevel()
 ////////////////////////////////////////////////////////////////////////////////
 /// If flag is true, perform constant term optimization on
 /// function being minimized.
+///
+/// \deprecated Will be removed in ROOT 6.42, as this functionality only affects the legacy evalution backend.
+///             The default `cpu` backend already includes this optimization unconditionally.
 
 void RooMinimizer::optimizeConst(int flag)
 {
@@ -1128,7 +1131,7 @@ bool RooMinimizer::calculateMinosErrors()
 void RooMinimizer::initMinimizer()
 {
    _minimizer = std::unique_ptr<ROOT::Math::Minimizer>(_config.CreateMinimizer());
-   _fcn->initMinimizer(*_minimizer);
+   _fcn->initMinimizer(*_minimizer, this);
    _minimizer->SetVariables(_config.ParamsSettings().begin(), _config.ParamsSettings().end());
 
    if (_cfg.setInitialCovariance) {

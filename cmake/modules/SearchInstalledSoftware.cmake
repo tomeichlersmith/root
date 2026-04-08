@@ -81,6 +81,55 @@ include(FindPackageHandleStandardArgs)
 set(lcgpackages http://lcgpackages.web.cern.ch/lcgpackages/tarFiles/sources)
 string(REPLACE "-Werror " "" ROOT_EXTERNAL_CXX_FLAGS "${CMAKE_CXX_FLAGS} ")
 
+#--- Search for packages that are absolutely necessary--------------------------
+
+#----------------------------------------------------------------------------
+# ROOT_FIND_REQUIRED_DEP(PACKAGE_NAME BUILTIN_CONFIG_OPTION)
+# Search for a required dependency, unless it's meant to be a built-in.
+# A list of all missing required packages will be printed in case they could
+# not be found.
+macro(ROOT_FIND_REQUIRED_DEP PACKAGE_NAME BUILTIN_CONFIG_OPTION)
+  if(NOT ${BUILTIN_CONFIG_OPTION})
+    find_package(${PACKAGE_NAME})
+    if(NOT ${PACKAGE_NAME}_FOUND)
+      message(SEND_ERROR "The required package ${PACKAGE_NAME} was not found. "
+      "Please install it in the system (preferred), set the corresponding CMake search variable, "
+      "or opt in to downloading it using '-D${BUILTIN_CONFIG_OPTION}=ON'.")
+      list(APPEND MISSING_PACKAGES ${PACKAGE_NAME})
+    endif()
+  endif()
+endmacro()
+
+# Clear cache variables, or LLVM may use old values for ZLIB
+# TODO: Still needed? This was ported here during a refactoring.
+# When (re-)configuring cleanly (cmake --fresh), this is should be unnecessary.
+foreach(suffix FOUND INCLUDE_DIR LIBRARY LIBRARY_DEBUG LIBRARY_RELEASE LIBRARIES CF)
+  unset(ZLIB_${suffix} CACHE)
+  unset(ZSTD_${suffix} CACHE)
+endforeach()
+
+# Request explicit user opt-in for required dependencies
+if(asimage)
+  ROOT_FIND_REQUIRED_DEP(Freetype builtin_freetype)
+  ROOT_FIND_REQUIRED_DEP(GIF builtin_gif)
+  ROOT_FIND_REQUIRED_DEP(JPEG builtin_jpeg)
+  # We cannot PNG here because while searching PNG, CMake will also find ZLIB.
+  # If found, CMake will define the default variables and target:
+  # see https://cmake.org/cmake/help/latest/module/FindZLIB.html).
+  # For this reason, the check has to be put below, after ZLIB is searched for.
+  #ROOT_FIND_REQUIRED_DEP(PNG builtin_png)
+endif()
+ROOT_FIND_REQUIRED_DEP(LZ4 builtin_lz4)
+ROOT_FIND_REQUIRED_DEP(LibLZMA builtin_lzma)
+ROOT_FIND_REQUIRED_DEP(ZLIB builtin_zlib)
+ROOT_FIND_REQUIRED_DEP(ZSTD builtin_zstd)
+
+if(NOT "${MISSING_PACKAGES}" STREQUAL "")
+  message(FATAL_ERROR "The following packages need to be installed or enabled to build ROOT: ${MISSING_PACKAGES}")
+endif()
+
+#--- Redefine find_package for LLVM to pick up ROOT's builtins ----------------------
+# TODO: Make this only local to LLVM?
 macro(find_package)
   if(NOT "${ARGV0}" IN_LIST ROOT_BUILTINS)
     _find_package(${ARGV})
@@ -100,39 +149,33 @@ if(NOT shared)
   endif()
 endif()
 
-
-#---Check for Cocoa/Quartz graphics backend (MacOS X only)---------------------------
-if(cocoa)
-  if(APPLE)
-    set(x11 OFF CACHE BOOL "Disabled because cocoa requested (${x11_description})" FORCE)
-    set(builtin_freetype ON CACHE BOOL "Enabled because needed for Cocoa graphics (${builtin_freetype_description})" FORCE)
-  else()
-    message(STATUS "Cocoa option can only be enabled on MacOSX platform")
-    set(cocoa OFF CACHE BOOL "Disabled because only available on MacOSX (${cocoa_description})" FORCE)
-  endif()
-endif()
-
 #---Check for Zlib ------------------------------------------------------------------
-if(NOT builtin_zlib)
-  message(STATUS "Looking for ZLib")
-  # Clear cache variables, or LLVM may use old values for ZLIB
-  foreach(suffix FOUND INCLUDE_DIR LIBRARY LIBRARY_DEBUG LIBRARY_RELEASE CF)
-    unset(ZLIB_${suffix} CACHE)
-  endforeach()
-  if(fail-on-missing)
-    find_package(ZLIB REQUIRED)
-  else()
-    find_package(ZLIB)
-    if(NOT ZLIB_FOUND)
-      message(STATUS "Zlib not found. Switching on builtin_zlib option")
-      set(builtin_zlib ON CACHE BOOL "Enabled because Zlib not found (${builtin_zlib_description})" FORCE)
-    endif()
-  endif()
-endif()
-
 if(builtin_zlib)
   list(APPEND ROOT_BUILTINS ZLIB)
   add_subdirectory(builtins/zlib)
+else()
+  # If not built-in, check if this is zlib-ng
+  set(CMAKE_REQUIRED_INCLUDES ${ZLIB_INCLUDE_DIRS})
+  message(STATUS "Checking whether zlib-ng is provided")
+  check_c_source_compiles("
+      #include <zlib.h>
+      #ifndef ZLIBNG_VERNUM
+      #error Not zlib-ng
+      #endif
+      int main() { return 0; }
+  " ZLIB_NG)
+endif()
+
+if(ZLIB_NG)
+  message(STATUS "Zlib-ng detected")
+else()
+  message(STATUS "Zlib detected")
+endif()
+
+if(asimage)
+  # This check can be added only now because of the reasons explained above, where all
+  # other required dependencies are checked.
+  ROOT_FIND_REQUIRED_DEP(PNG builtin_png)
 endif()
 
 #---Check for nlohmann/json.hpp---------------------------------------------------------
@@ -209,9 +252,7 @@ if(NOT builtin_freetype)
     find_package(Freetype REQUIRED)
   else()
     find_package(Freetype)
-    if(FREETYPE_FOUND)
-      set(FREETYPE_INCLUDE_DIR ${FREETYPE_INCLUDE_DIR_freetype2})
-    else()
+    if(NOT FREETYPE_FOUND)
       message(STATUS "FreeType not found. Switching on builtin_freetype option")
       set(builtin_freetype ON CACHE BOOL "Enabled because FreeType not found (${builtin_freetype_description})" FORCE)
     endif()
@@ -219,70 +260,20 @@ if(NOT builtin_freetype)
 endif()
 
 if(builtin_freetype)
-  set(freetype_version 2.12.1)
-  message(STATUS "Building freetype version ${freetype_version} included in ROOT itself")
-  set(FREETYPE_LIBRARY ${CMAKE_BINARY_DIR}/FREETYPE-prefix/src/FREETYPE/objs/.libs/${CMAKE_STATIC_LIBRARY_PREFIX}freetype${CMAKE_STATIC_LIBRARY_SUFFIX})
-  if(WIN32)
-    set(FREETYPE_LIB_DIR ".")
-    if(CMAKE_GENERATOR MATCHES Ninja)
-      set(freetypelib freetype.lib)
-      if (CMAKE_BUILD_TYPE MATCHES Debug)
-        set(freetypelib freetyped.lib)
-      endif()
-    else()
-      set(freetypebuild Release)
-      set(freetypelib freetype.lib)
-      if(winrtdebug)
-        set(freetypebuild Debug)
-        set(freetypelib freetyped.lib)
-      endif()
-      set(FREETYPE_LIB_DIR "${freetypebuild}")
-      set(FREETYPE_EXTRA_BUILD_ARGS --config ${freetypebuild})
-    endif()
-    ExternalProject_Add(
-      FREETYPE
-      URL ${CMAKE_SOURCE_DIR}/graf2d/freetype/src/freetype-${freetype_version}.tar.gz
-      URL_HASH SHA256=efe71fd4b8246f1b0b1b9bfca13cfff1c9ad85930340c27df469733bbb620938
-      INSTALL_DIR ${CMAKE_BINARY_DIR}
-      CMAKE_ARGS -G ${CMAKE_GENERATOR} -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
-                 -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX} -DFT_DISABLE_BZIP2=TRUE
-                 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-      BUILD_COMMAND ${CMAKE_COMMAND} --build . ${FREETYPE_EXTRA_BUILD_ARGS}
-      INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FREETYPE_LIB_DIR}/${freetypelib} ${FREETYPE_LIBRARY}
-      LOG_DOWNLOAD 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1 LOG_OUTPUT_ON_FAILURE 1
-      BUILD_IN_SOURCE 0
-      BUILD_BYPRODUCTS ${FREETYPE_LIBRARY}
-      TIMEOUT 600
-    )
+  list(APPEND ROOT_BUILTINS FREETYPE)
+  add_subdirectory(builtins/freetype)
+endif()
+
+#---Check for Cocoa/Quartz graphics backend (MacOS X only)---------------------------
+# Note that this check happens *after* the above check for FreeType because that
+# library is needed for builds on Apple with Cocoa graphics
+if(cocoa)
+  if(APPLE)
+    set(x11 OFF CACHE BOOL "Disabled because cocoa requested (${x11_description})" FORCE)
   else()
-    set(_freetype_cflags -O)
-    set(_freetype_cc ${CMAKE_C_COMPILER})
-    if(CMAKE_SYSTEM_NAME STREQUAL AIX)
-      set(_freetype_zlib --without-zlib)
-    endif()
-    set(_freetype_brotli "--with-brotli=no")
-    if(CMAKE_OSX_SYSROOT)
-      set(_freetype_cc "${_freetype_cc} -isysroot ${CMAKE_OSX_SYSROOT}")
-    endif()
-    ExternalProject_Add(
-      FREETYPE
-      URL ${CMAKE_SOURCE_DIR}/graf2d/freetype/src/freetype-${freetype_version}.tar.gz
-      URL_HASH SHA256=efe71fd4b8246f1b0b1b9bfca13cfff1c9ad85930340c27df469733bbb620938
-      CONFIGURE_COMMAND ./configure --prefix <INSTALL_DIR> --with-pic
-                         --disable-shared --with-png=no --with-bzip2=no
-                         --with-harfbuzz=no ${_freetype_brotli} ${_freetype_zlib}
-                          "CC=${_freetype_cc}" CFLAGS=${_freetype_cflags}
-      INSTALL_COMMAND ""
-      LOG_DOWNLOAD 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1 LOG_OUTPUT_ON_FAILURE 1
-      BUILD_IN_SOURCE 1
-      BUILD_BYPRODUCTS ${FREETYPE_LIBRARY}
-      TIMEOUT 600
-    )
+    message(STATUS "Cocoa option can only be enabled on MacOSX platform")
+    set(cocoa OFF CACHE BOOL "Disabled because only available on MacOSX (${cocoa_description})" FORCE)
   endif()
-  set(FREETYPE_INCLUDE_DIR ${CMAKE_BINARY_DIR}/FREETYPE-prefix/src/FREETYPE/include)
-  set(FREETYPE_INCLUDE_DIRS ${FREETYPE_INCLUDE_DIR})
-  set(FREETYPE_LIBRARIES ${FREETYPE_LIBRARY})
-  set(FREETYPE_TARGET FREETYPE)
 endif()
 
 #---Check for PCRE-------------------------------------------------------------------
@@ -314,76 +305,9 @@ if(builtin_pcre)
 endif()
 
 #---Check for LZMA-------------------------------------------------------------------
-if(NOT builtin_lzma)
-  message(STATUS "Looking for LZMA")
-  if(fail-on-missing)
-    find_package(LibLZMA REQUIRED)
-  else()
-    find_package(LibLZMA)
-    if(NOT LIBLZMA_FOUND)
-      message(STATUS "LZMA not found. Switching on builtin_lzma option")
-      set(builtin_lzma ON CACHE BOOL "Enabled because LZMA not found (${builtin_lzma_description})" FORCE)
-    endif()
-  endif()
-endif()
-
 if(builtin_lzma)
-  set(lzma_version 5.2.4)
-  set(LZMA_TARGET LZMA)
-  message(STATUS "Building LZMA version ${lzma_version} included in ROOT itself")
-  if(WIN32)
-    set(lzma_version 5.6.3)
-    set(LIBLZMA_LIBRARIES ${CMAKE_BINARY_DIR}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}lzma${CMAKE_STATIC_LIBRARY_SUFFIX})
-    ExternalProject_Add(
-      LZMA
-      URL ${CMAKE_SOURCE_DIR}/core/lzma/src/xz-${lzma_version}.tar.gz
-      URL_HASH SHA256=b1d45295d3f71f25a4c9101bd7c8d16cb56348bbef3bbc738da0351e17c73317
-      INSTALL_DIR ${CMAKE_BINARY_DIR}
-      CMAKE_ARGS -G ${CMAKE_GENERATOR} -DCMAKE_INSTALL_PREFIX=${CMAKE_BINARY_DIR}
-                 -DCMAKE_CXX_FLAGS_RELWITHDEBINFO=${CMAKE_CXX_FLAGS_RELWITHDEBINFO}
-                 -DCMAKE_CXX_FLAGS_RELEASE=${CMAKE_CXX_FLAGS_RELEASE}
-                 -DCMAKE_CXX_FLAGS_DEBUG=${CMAKE_CXX_FLAGS_DEBUG}
-      BUILD_COMMAND ${CMAKE_COMMAND} --build . --config $<CONFIG> --target liblzma
-      INSTALL_COMMAND ${CMAKE_COMMAND} --install . --config $<CONFIG> --component liblzma_Development
-      LOG_DOWNLOAD 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1 LOG_OUTPUT_ON_FAILURE 1
-      BUILD_IN_SOURCE 1
-      BUILD_BYPRODUCTS ${LIBLZMA_LIBRARIES}
-      TIMEOUT 600
-    )
-    set(LIBLZMA_INCLUDE_DIR ${CMAKE_BINARY_DIR}/include)
-  else()
-    if(CMAKE_CXX_COMPILER_ID MATCHES Clang)
-      set(LIBLZMA_CFLAGS "-Wno-format-nonliteral")
-      set(LIBLZMA_LDFLAGS "-Qunused-arguments")
-    elseif( CMAKE_CXX_COMPILER_ID STREQUAL Intel)
-      set(LIBLZMA_CFLAGS "-wd188 -wd181 -wd1292 -wd10006 -wd10156 -wd2259 -wd981 -wd128 -wd3179 -wd2102")
-    endif()
-    if(CMAKE_OSX_SYSROOT)
-      set(LIBLZMA_CFLAGS "${LIBLZMA_CFLAGS} -isysroot ${CMAKE_OSX_SYSROOT}")
-    endif()
-    set(LIBLZMA_LIBRARIES ${CMAKE_BINARY_DIR}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}lzma${CMAKE_STATIC_LIBRARY_SUFFIX})
-    set(LIBLZMA_CFLAGS "${LIBLZMA_CFLAGS} -O3")
-    ExternalProject_Add(
-      LZMA
-      URL ${CMAKE_SOURCE_DIR}/core/lzma/src/xz-${lzma_version}.tar.gz
-      URL_HASH SHA256=b512f3b726d3b37b6dc4c8570e137b9311e7552e8ccbab4d39d47ce5f4177145
-      INSTALL_DIR ${CMAKE_BINARY_DIR}
-      CONFIGURE_COMMAND <SOURCE_DIR>/configure --prefix <INSTALL_DIR> --libdir <INSTALL_DIR>/lib
-                        --with-pic --disable-shared --quiet
-                        --disable-scripts --disable-xz --disable-xzdec --disable-lzmadec --disable-lzmainfo --disable-lzma-links
-                        CC=${CMAKE_C_COMPILER} CXX=${CMAKE_CXX_COMPILER} CFLAGS=${LIBLZMA_CFLAGS} LDFLAGS=${LIBLZMA_LDFLAGS}
-      LOG_DOWNLOAD 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1 LOG_OUTPUT_ON_FAILURE 1
-      BUILD_IN_SOURCE 1
-      BUILD_BYPRODUCTS ${LIBLZMA_LIBRARIES}
-      TIMEOUT 600
-    )
-    set(LIBLZMA_INCLUDE_DIR ${CMAKE_BINARY_DIR}/include)
-  endif()
-
-  add_library(LibLZMA STATIC IMPORTED GLOBAL)
-  add_library(LibLZMA::LibLZMA ALIAS LibLZMA)
-  target_include_directories(LibLZMA INTERFACE ${LIBLZMA_INCLUDE_DIR})
-  set_target_properties(LibLZMA PROPERTIES IMPORTED_LOCATION ${LIBLZMA_LIBRARIES})
+  list(APPEND ROOT_BUILTINS LZMA)
+  add_subdirectory(builtins/lzma)
 endif()
 
 #---Check for xxHash-----------------------------------------------------------------
@@ -406,26 +330,8 @@ if(builtin_xxhash)
 endif()
 
 #---Check for ZSTD-------------------------------------------------------------------
-if(NOT builtin_zstd)
-  message(STATUS "Looking for ZSTD")
-  foreach(suffix FOUND INCLUDE_DIR LIBRARY LIBRARIES LIBRARY_DEBUG LIBRARY_RELEASE)
-    unset(ZSTD_${suffix} CACHE)
-  endforeach()
-  if(fail-on-missing)
-    find_package(ZSTD REQUIRED)
-    if(ZSTD_VERSION VERSION_LESS 1.0.0)
-      message(FATAL "Version of installed ZSTD is too old: ${ZSTD_VERSION}. Please install newer version (>1.0.0)")
-    endif()
-  else()
-    find_package(ZSTD)
-    if(NOT ZSTD_FOUND)
-      message(STATUS "ZSTD not found. Switching on builtin_zstd option")
-      set(builtin_zstd ON CACHE BOOL "Enabled because ZSTD not found (${builtin_zstd_description})" FORCE)
-    elseif(ZSTD_FOUND AND ZSTD_VERSION VERSION_LESS 1.0.0)
-      message(STATUS "Version of installed ZSTD is too old: ${ZSTD_VERSION}. Switching on builtin_zstd option")
-      set(builtin_zstd ON CACHE BOOL "Enabled because ZSTD not found (${builtin_zstd_description})" FORCE)
-    endif()
-  endif()
+if(ZSTD_FOUND AND ZSTD_VERSION VERSION_LESS 1.0.0)
+  message(FATAL "Version of installed ZSTD is too old: ${ZSTD_VERSION}. Please install newer version (>1.0.0)")
 endif()
 
 if(builtin_zstd)
@@ -435,22 +341,6 @@ if(builtin_zstd)
 endif()
 
 #---Check for LZ4--------------------------------------------------------------------
-if(NOT builtin_lz4)
-  message(STATUS "Looking for LZ4")
-  foreach(suffix FOUND INCLUDE_DIR LIBRARY LIBRARY_DEBUG LIBRARY_RELEASE)
-    unset(LZ4_${suffix} CACHE)
-  endforeach()
-  if(fail-on-missing)
-    find_package(LZ4 REQUIRED)
-  else()
-    find_package(LZ4)
-    if(NOT LZ4_FOUND)
-      message(STATUS "LZ4 not found. Switching on builtin_lz4 option")
-      set(builtin_lz4 ON CACHE BOOL "Enabled because LZ4 not found (${builtin_lz4_description})" FORCE)
-    endif()
-  endif()
-endif()
-
 if(builtin_lz4)
   list(APPEND ROOT_BUILTINS LZ4)
   add_subdirectory(builtins/lz4)
@@ -491,11 +381,18 @@ if(asimage)
       list(APPEND ASEXTRA_LIBRARIES GIF::GIF)
     else()
       if(fail-on-missing)
-          message(SEND_ERROR "Dependency libgif not found. Please make sure it's installed on the system, or force the builtin libgif with '-Dbuiltin_gif=ON', or set '-Dfail-on-missing=OFF' to fall back to builtins if a dependency is not found.")
+        message(SEND_ERROR "Dependency libgif not found. Please make sure it's installed on the system, or force the builtin libgif with '-Dbuiltin_gif=ON', or set '-Dfail-on-missing=OFF' to fall back to builtins if a dependency is not found.")
       else()
         set(builtin_gif ON CACHE BOOL "Enabled because needed for asimage" FORCE)
       endif()
     endif()
+  endif()
+
+  if(builtin_gif)
+    add_subdirectory(builtins/libgif)
+    get_target_property(GIF_INCLUDE_DIR GIF::GIF INTERFACE_INCLUDE_DIRECTORIES)
+    get_target_property(GIF_LIBRARY_LOCATION GIF::GIF IMPORTED_LOCATION)
+    list(APPEND ASEXTRA_LIBRARIES GIF::GIF)
   endif()
 
   if(NOT builtin_png)
@@ -506,11 +403,18 @@ if(asimage)
       list(GET PNG_INCLUDE_DIRS 0 PNG_INCLUDE_DIR)
     else()
       if(fail-on-missing)
-          message(SEND_ERROR "Dependency libpng not found. Please make sure it's installed on the system, or force the builtin libpng with '-Dbuiltin_png=ON', or set '-Dfail-on-missing=OFF' to fall back to builtins if a dependency is not found.")
+        message(SEND_ERROR "Dependency libpng not found. Please make sure it's installed on the system, or force the builtin libpng with '-Dbuiltin_png=ON', or set '-Dfail-on-missing=OFF' to fall back to builtins if a dependency is not found.")
       else()
         set(builtin_png ON CACHE BOOL "Enabled because needed for asimage" FORCE)
       endif()
     endif()
+  endif()
+
+  if(builtin_png)
+    add_subdirectory(builtins/libpng)
+    get_target_property(PNG_INCLUDE_DIR PNG::PNG INTERFACE_INCLUDE_DIRECTORIES)
+    get_target_property(PNG_LIBRARY_LOCATION PNG::PNG IMPORTED_LOCATION)
+    list(APPEND ASEXTRA_LIBRARIES PNG::PNG)
   endif()
 
   if(NOT builtin_jpeg)
@@ -519,11 +423,18 @@ if(asimage)
       list(APPEND ASEXTRA_LIBRARIES JPEG::JPEG)
     else()
       if(fail-on-missing)
-          message(SEND_ERROR "Dependency libjpeg not found. Please make sure it's installed on the system, or force the builtin libjpeg with '-Dbuiltin_jpeg=ON', or set '-Dfail-on-missing=OFF' to fall back to builtins if a dependency is not found.")
+        message(SEND_ERROR "Dependency libjpeg not found. Please make sure it's installed on the system, or force the builtin libjpeg with '-Dbuiltin_jpeg=ON', or set '-Dfail-on-missing=OFF' to fall back to builtins if a dependency is not found.")
       else()
         set(builtin_jpeg ON CACHE BOOL "Enabled because needed for asimage" FORCE)
       endif()
     endif()
+  endif()
+
+  if(builtin_jpeg)
+    add_subdirectory(builtins/libjpeg)
+    get_target_property(JPEG_INCLUDE_DIR JPEG::JPEG INTERFACE_INCLUDE_DIRECTORIES)
+    get_target_property(JPEG_LIBRARY_LOCATION JPEG::JPEG IMPORTED_LOCATION)
+    list(APPEND ASEXTRA_LIBRARIES JPEG::JPEG)
   endif()
 
   if(asimage_tiff)
@@ -538,99 +449,6 @@ if(asimage)
       endif()
     endif()
   endif()
-
-  #---AfterImage---------------------------------------------------------------
-  set(AFTERIMAGE_LIBRARIES ${CMAKE_BINARY_DIR}/lib/libAfterImage${CMAKE_STATIC_LIBRARY_SUFFIX})
-  if(WIN32)
-    set(ASTEP_LIB_DIR ".")
-    if(NOT CMAKE_GENERATOR MATCHES Ninja)
-      if(winrtdebug)
-        set(astepbld Debug)
-      else()
-        set(astepbld Release)
-      endif()
-      set(ASTEP_LIB_DIR "${astepbld}")
-      set(ASTEP_EXTRA_BUILD_ARGS --config ${astepbld})
-    endif()
-    ExternalProject_Add(
-      AFTERIMAGE
-      DOWNLOAD_COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/graf2d/asimage/src/libAfterImage AFTERIMAGE
-      INSTALL_DIR ${CMAKE_BINARY_DIR}
-      CMAKE_ARGS -G ${CMAKE_GENERATOR} -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
-                 -DFREETYPE_INCLUDE_DIR=${FREETYPE_INCLUDE_DIR} -DZLIB_INCLUDE_DIR=${ZLIB_INCLUDE_DIR}
-      BUILD_COMMAND ${CMAKE_COMMAND} --build . ${ASTEP_EXTRA_BUILD_ARGS}
-      INSTALL_COMMAND  ${CMAKE_COMMAND} -E copy_if_different ${ASTEP_LIB_DIR}/libAfterImage.lib <INSTALL_DIR>/lib/
-      LOG_DOWNLOAD 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1 LOG_OUTPUT_ON_FAILURE 1
-      BUILD_IN_SOURCE 0
-      BUILD_BYPRODUCTS ${AFTERIMAGE_LIBRARIES}
-      TIMEOUT 600
-    )
-    set(AFTERIMAGE_INCLUDE_DIR ${CMAKE_BINARY_DIR}/AFTERIMAGE-prefix/src/AFTERIMAGE)
-  else()
-    if(NOT builtin_jpeg)
-      list(APPEND afterimage_extra_args --with-jpeg-includes=${JPEG_INCLUDE_DIR})
-    else()
-      list(APPEND afterimage_extra_args --with-builtin-jpeg)
-    endif()
-    if(NOT builtin_gif)
-      list(APPEND afterimage_extra_args --with-gif --with-gif-includes=${GIF_INCLUDE_DIR} --without-builtin-gif)
-    else()
-      list(APPEND afterimage_extra_args --with-builtin-ungif)
-    endif()
-    if(NOT builtin_png)
-      list(APPEND afterimage_extra_args --with-png-includes=${PNG_INCLUDE_DIR})
-    else()
-      list(APPEND afterimage_extra_args --with-builtin-png)
-    endif()
-    if(asimage_tiff)
-      list(APPEND afterimage_extra_args --with-tiff-includes=${TIFF_INCLUDE_DIR})
-    else()
-      list(APPEND afterimage_extra_args --with-tiff=no)
-    endif()
-    if(x11)
-      list(APPEND afterimage_extra_args --with-x)
-    else()
-      list(APPEND afterimage_extra_args --without-x)
-    endif()
-    if(builtin_freetype)
-      list(APPEND afterimage_extra_args --with-ttf-includes=-I${FREETYPE_INCLUDE_DIR})
-      set(_after_cflags "${_after_cflags} -DHAVE_FREETYPE_FREETYPE -DPNG_ARM_NEON_OPT=0")
-    endif()
-    if(CMAKE_OSX_SYSROOT)
-      set(_after_cflags "${_after_cflags} -isysroot ${CMAKE_OSX_SYSROOT}")
-    endif()
-    if(builtin_zlib)
-      set(_after_cflags "${_after_cflags} -I${ZLIB_INCLUDE_DIR}")
-    endif()
-    if(CMAKE_SYSTEM_NAME MATCHES FreeBSD)
-      set(AFTERIMAGE_LIBRARIES ${CMAKE_BINARY_DIR}/AFTERIMAGE-prefix/src/AFTERIMAGE/libAfterImage${CMAKE_STATIC_LIBRARY_SUFFIX})
-    endif()
-    ExternalProject_Add(
-      AFTERIMAGE
-      DOWNLOAD_COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/graf2d/asimage/src/libAfterImage AFTERIMAGE
-      INSTALL_DIR ${CMAKE_BINARY_DIR}
-      CONFIGURE_COMMAND ./configure --prefix <INSTALL_DIR>
-                        --libdir=<INSTALL_DIR>/lib
-                        --with-ttf --with-afterbase=no
-                        --without-svg --disable-glx
-                        --with-jpeg
-                        --with-png
-                        ${afterimage_extra_args}
-                        CC=${CMAKE_C_COMPILER} CFLAGS=${_after_cflags}
-      LOG_DOWNLOAD 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1 LOG_OUTPUT_ON_FAILURE 1
-      BUILD_IN_SOURCE 1
-      BUILD_BYPRODUCTS ${AFTERIMAGE_LIBRARIES}
-      TIMEOUT 600
-    )
-    set(AFTERIMAGE_INCLUDE_DIR ${CMAKE_BINARY_DIR}/include/libAfterImage)
-    if(CMAKE_SYSTEM_NAME MATCHES FreeBSD)
-      set(AFTERIMAGE_INCLUDE_DIR ${CMAKE_BINARY_DIR}/AFTERIMAGE-prefix/src/AFTERIMAGE)
-    endif()
-  endif()
-  if(builtin_freetype)
-    add_dependencies(AFTERIMAGE FREETYPE)
-  endif()
-  set(AFTERIMAGE_TARGET AFTERIMAGE)
 endif()
 
 #---Check for GSL library---------------------------------------------------------------
@@ -653,7 +471,7 @@ if(mathmore OR builtin_gsl OR (tmva-cpu AND use_gsl_cblas))
       endif()
     endif()
   else()
-    set(gsl_version 2.5)
+    set(gsl_version 2.8)
     message(STATUS "Downloading and building GSL version ${gsl_version}")
     foreach(l gsl gslcblas)
       list(APPEND GSL_LIBRARIES ${CMAKE_BINARY_DIR}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}${l}${CMAKE_STATIC_LIBRARY_SUFFIX})
@@ -667,7 +485,7 @@ if(mathmore OR builtin_gsl OR (tmva-cpu AND use_gsl_cblas))
       GSL
       # http://mirror.switch.ch/ftp/mirror/gnu/gsl/gsl-${gsl_version}.tar.gz
       URL ${lcgpackages}/gsl-${gsl_version}.tar.gz
-      URL_HASH SHA256=0460ad7c2542caaddc6729762952d345374784100223995eb14d614861f2258d
+      URL_HASH SHA256=6a99eeed15632c6354895b1dd542ed5a855c0f15d9ad1326c6fe2b2c9e423190
       SOURCE_DIR GSL-src # prevent "<gsl/...>" vs GSL/ macOS warning
       INSTALL_DIR ${CMAKE_BINARY_DIR}
       CONFIGURE_COMMAND <SOURCE_DIR>/configure --prefix <INSTALL_DIR>
@@ -708,7 +526,7 @@ endif()
 if(tmva-pymva OR tmva-sofie)
   list(APPEND python_components NumPy)
 endif()
-find_package(Python3 3.9 COMPONENTS ${python_components})
+find_package(Python3 3.10 COMPONENTS ${python_components})
 
 #---Check for OpenGL installation-------------------------------------------------------
 # OpenGL is required by various graf3d features that are enabled with opengl=ON,
@@ -746,40 +564,6 @@ endif()
 # asimage is off. See also: https://github.com/root-project/root/issues/16250
 if(opengl AND NOT asimage)
   message(FATAL_ERROR "OpenGL features enabled with \"opengl=ON\" require \"asimage=ON\"")
-endif()
-
-#---Check for GLEW -------------------------------------------------------------------
-# Glew is required by various graf3d features that are enabled with opengl=ON,
-# or by the Cocoa-related code that always requires it.
-if((opengl OR cocoa) AND NOT builtin_glew)
-  message(STATUS "Looking for GLEW")
-  if(fail-on-missing)
-    find_package(GLEW REQUIRED)
-  else()
-    find_package(GLEW)
-    if(GLEW_FOUND AND APPLE AND CMAKE_VERSION VERSION_GREATER 3.15 AND CMAKE_VERSION VERSION_LESS 3.25)
-      # Bug in CMake on Mac OS X until 3.25:
-      # https://gitlab.kitware.com/cmake/cmake/-/issues/19662
-      # https://github.com/microsoft/vcpkg/pull/7967
-      message(FATAL_ERROR "Please enable builtin Glew due a bug in CMake's FindGlew < v3.25 (use cmake option -Dbuiltin_glew=ON).")
-      unset(GLEW_FOUND)
-    elseif(GLEW_FOUND AND NOT TARGET GLEW::GLEW)
-      add_library(GLEW::GLEW UNKNOWN IMPORTED)
-      set_target_properties(GLEW::GLEW PROPERTIES
-      IMPORTED_LOCATION "${GLEW_LIBRARIES}"
-      INTERFACE_INCLUDE_DIRECTORIES "${GLEW_INCLUDE_DIRS}")
-    endif()
-    if(NOT GLEW_FOUND)
-      message(STATUS "GLEW not found. Switching on builtin_glew option")
-      set(builtin_glew ON CACHE BOOL "Enabled because opengl requested and GLEW not found (${builtin_glew_description})" FORCE)
-    endif()
-  endif()
-endif()
-
-if(builtin_glew)
-  list(APPEND ROOT_BUILTINS GLEW)
-  add_library(GLEW::GLEW INTERFACE IMPORTED GLOBAL)
-  add_subdirectory(builtins/glew)
 endif()
 
 #---Check for gl2ps ------------------------------------------------------------------
@@ -844,8 +628,7 @@ if(ssl AND NOT builtin_openssl)
           message(STATUS "OpenSSL not found, and no internet connection. Disabling the 'ssl' option.")
           set(ssl OFF CACHE BOOL "Disabled because ssl requested and OpenSSL not found (${builtin_openssl_description}) and there is no internet connection" FORCE)
         else()
-          message(STATUS "OpenSSL not found, switching ON 'builtin_openssl' option.")
-          set(builtin_openssl ON CACHE BOOL "Enabled because ssl requested and OpenSSL not found (${builtin_openssl_description})" FORCE)
+          message(SEND_ERROR "OpenSSL required but not found. Install it on the system (preferred), or explicitly request the builtin version.")
         endif()
       endif()
     endif()
@@ -928,13 +711,13 @@ if(fftw3)
   endif()
 endif()
 if(builtin_fftw3)
-  set(FFTW_VERSION 3.3.8)
+  set(FFTW_VERSION 3.3.10)
   message(STATUS "Downloading and building FFTW version ${FFTW_VERSION}")
   set(FFTW_LIBRARIES ${CMAKE_BINARY_DIR}/lib/libfftw3.a)
   ExternalProject_Add(
     FFTW3
     URL ${lcgpackages}/fftw-${FFTW_VERSION}.tar.gz
-    URL_HASH SHA256=6113262f6e92c5bd474f2875fa1b01054c4ad5040f6b0da7c03c98821d9ae303
+    URL_HASH SHA256=56c932549852cddcfafdab3820b0200c7742675be92179e59e6215b340e26467
     INSTALL_DIR ${CMAKE_BINARY_DIR}
     CONFIGURE_COMMAND ./configure --prefix=<INSTALL_DIR>
     BUILD_COMMAND make CFLAGS=-fPIC
@@ -1050,11 +833,6 @@ if(xrootd AND NOT TARGET XRootD::XrdCl)
   set_target_properties(XRootD::XrdUtils PROPERTIES IMPORTED_LOCATION ${XROOTD_UTILS_LIBRARIES})
 endif()
 
-#---check if netxng can be built-------------------------------
-if(xrootd)
-  set(netxng ON)
-endif()
-
 #---make sure non-builtin xrootd is not using builtin_openssl-----------
 if(xrootd AND NOT builtin_xrootd AND builtin_openssl)
   if(fail-on-missing)
@@ -1144,7 +922,7 @@ foreach(suffix FOUND INCLUDE_DIR INCLUDE_DIRS LIBRARY LIBRARIES)
   unset(DAVIX_${suffix} CACHE)
 endforeach()
 
-if(davix AND NOT builtin_davix)
+if(davix)
   if(MSVC)
     message(FATAL_ERROR "Davix is not supported on Windows")
   endif()
@@ -1157,38 +935,35 @@ if(davix AND NOT builtin_davix)
   else()
     find_package(Davix 0.6.4)
     if(NOT DAVIX_FOUND)
-      find_package(libuuid)
-      if(NOT libuuid_FOUND)
-        message(STATUS "Davix dependency libuuid not found, switching OFF 'davix' option.")
-      endif()
-      find_package(LibXml2)
-      if(NOT LIBXML2_FOUND)
-        message(STATUS "Davix dependency libxml2 not found, switching OFF 'davix' option.")
-      endif()
-      find_package(OpenSSL)
-      if(NOT (OPENSSL_FOUND OR builtin_openssl))
-        message(STATUS "Davix dependency openssl not found, switching OFF 'davix' option.")
-      endif()
-      if(libuuid_FOUND AND LIBXML2_FOUND AND (OPENSSL_FOUND OR builtin_openssl))
-        message(STATUS "Davix not found, switching ON 'builtin_davix' option.")
-        set(builtin_davix ON CACHE BOOL "Enabled because external Davix not found but davix requested (${builtin_davix_description})" FORCE)
-      else()
-        set(davix OFF CACHE BOOL "Disabled because dependencies not found (${davix_description})" FORCE)
-      endif()
+      message(STATUS "Davix not found. Switching off davix option")
+      set(davix OFF CACHE BOOL "Disabled because dependencies not found (${davix_description})" FORCE)
     endif()
   endif()
 endif()
 
-if(builtin_davix)
-  ROOT_CHECK_CONNECTION("builtin_davix=OFF")
-  if(NO_CONNECTION)
-    message(STATUS "No internet connection, disabling the 'davix' and 'builtin_davix' options")
-    set(builtin_davix OFF CACHE BOOL "Disabled because there is no internet connection" FORCE)
-    set(davix OFF CACHE BOOL "Disabled because there is no internet connection" FORCE)
+#---Check for curl library-----------------------------------------------------------
+foreach(suffix FOUND INCLUDE_DIR INCLUDE_DIRS LIBRARY LIBRARIES)
+  unset(CURL_${suffix} CACHE)
+endforeach()
+
+if(curl)
+  message(STATUS "Looking for libcurl")
+  if(MSVC)
+    # On Windows, we must initialize libcurl lazily (not in a static [DLL] initializer), and this
+    # works only safely as of 7.84 with the threadsafe option
+    find_package(CURL 7.84 COMPONENTS HTTP HTTPS threadsafe)
   else()
-    list(APPEND ROOT_BUILTINS Davix)
-    add_subdirectory(builtins/davix)
-    set(davix ON CACHE BOOL "Enabled because builtin_davix is enabled)" FORCE)
+    # Matches the libcurl version on EL9/10
+    find_package(CURL 7.76 COMPONENTS HTTP HTTPS)
+  endif()
+
+  if(NOT CURL_FOUND)
+    if(fail-on-missing)
+      message(SEND_ERROR "libcurl not found and curl option required")
+    else()
+      message(STATUS "libcurl not found. Switching off curl option")
+      set(curl OFF CACHE BOOL "Disabled because libcurl was not found (${curl_description})" FORCE)
+    endif()
   endif()
 endif()
 
@@ -1365,194 +1140,6 @@ if(builtin_tbb)
   set(TBB_TARGET TBB)
 endif()
 
-#---Check for Vc---------------------------------------------------------------------
-if(builtin_vc)
-  unset(Vc_FOUND)
-  unset(Vc_FOUND CACHE)
-  set(vc ON CACHE BOOL "Enabled because builtin_vc requested (${vc_description})" FORCE)
-elseif(vc)
-  if(fail-on-missing)
-    find_package(Vc 1.4.4 CONFIG QUIET REQUIRED)
-  else()
-    find_package(Vc 1.4.4 CONFIG QUIET)
-    if(NOT Vc_FOUND)
-      message(STATUS "Vc library not found, support for it disabled.")
-      message(STATUS "Please enable the option 'builtin_vc' to build Vc internally.")
-      set(vc OFF CACHE BOOL "Disabled because Vc not found (${vc_description})" FORCE)
-    endif()
-  endif()
-  if(Vc_FOUND)
-    set_property(DIRECTORY APPEND PROPERTY INCLUDE_DIRECTORIES ${Vc_INCLUDE_DIR})
-    BUILD_ROOT_INCLUDE_PATH("${Vc_INCLUDE_DIR}")
-  endif()
-endif()
-
-if(vc AND NOT Vc_FOUND)
-  ROOT_CHECK_CONNECTION_AND_DISABLE_OPTION("vc")
-endif()
-
-if(vc AND NOT Vc_FOUND)
-  set(Vc_VERSION "1.4.4")
-  set(Vc_PROJECT "Vc-${Vc_VERSION}")
-  set(Vc_SRC_URI "${lcgpackages}/${Vc_PROJECT}.tar.gz")
-  set(Vc_DESTDIR "${CMAKE_BINARY_DIR}/externals")
-  set(Vc_ROOTDIR "${Vc_DESTDIR}/${CMAKE_INSTALL_PREFIX}")
-  set(Vc_LIBNAME "${CMAKE_STATIC_LIBRARY_PREFIX}Vc${CMAKE_STATIC_LIBRARY_SUFFIX}")
-  set(Vc_LIBRARY "${Vc_ROOTDIR}/lib/${Vc_LIBNAME}")
-
-  ExternalProject_Add(VC
-    URL     ${Vc_SRC_URI}
-    URL_HASH SHA256=5933108196be44c41613884cd56305df320263981fe6a49e648aebb3354d57f3
-    BUILD_IN_SOURCE 0
-    BUILD_BYPRODUCTS ${Vc_LIBRARY}
-    LOG_DOWNLOAD 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1 LOG_OUTPUT_ON_FAILURE 1
-    CMAKE_ARGS -G ${CMAKE_GENERATOR}
-               -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-               -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
-               -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
-               -DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}
-               -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-               -DCMAKE_CXX_FLAGS=${ROOT_EXTERNAL_CXX_FLAGS}
-               -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
-    INSTALL_COMMAND env DESTDIR=${Vc_DESTDIR} ${CMAKE_COMMAND} --build . --target install
-    TIMEOUT 600
-  )
-
-  set(VC_TARGET Vc)
-  set(Vc_LIBRARIES Vc)
-  set(Vc_INCLUDE_DIR ${Vc_ROOTDIR}/include)
-  set(Vc_CMAKE_MODULES_DIR ${Vc_ROOTDIR}/lib/cmake/Vc)
-
-  add_library(VcExt STATIC IMPORTED)
-  set_property(TARGET VcExt PROPERTY IMPORTED_LOCATION ${Vc_LIBRARY})
-  add_dependencies(VcExt VC)
-
-  add_library(Vc INTERFACE)
-  target_include_directories(Vc SYSTEM BEFORE INTERFACE $<BUILD_INTERFACE:${Vc_INCLUDE_DIR}>)
-  target_link_libraries(Vc INTERFACE VcExt)
-
-  find_package_handle_standard_args(Vc
-    FOUND_VAR Vc_FOUND
-    REQUIRED_VARS Vc_INCLUDE_DIR Vc_LIBRARIES Vc_CMAKE_MODULES_DIR
-    VERSION_VAR Vc_VERSION)
-
-  # FIXME: This is a workaround to let ROOT find the headers at runtime if
-  # they are in the build directory. This is necessary until we decide how to
-  # treat externals with headers used by ROOT
-  if(NOT EXISTS ${CMAKE_BINARY_DIR}/include/Vc)
-    if (NOT EXISTS ${CMAKE_BINARY_DIR}/include)
-      execute_process(COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/include)
-    endif()
-    execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink
-      ${Vc_INCLUDE_DIR}/Vc ${CMAKE_BINARY_DIR}/include/Vc)
-  endif()
-  # end of workaround
-
-  install(DIRECTORY ${Vc_ROOTDIR}/ DESTINATION ".")
-endif()
-
-if(Vc_FOUND)
-  # Missing from VcConfig.cmake
-  set(Vc_INCLUDE_DIRS ${Vc_INCLUDE_DIR})
-endif()
-
-#---Check for VecCore--------------------------------------------------------------------
-if(builtin_veccore)
-  unset(VecCore_FOUND)
-  unset(VecCore_FOUND CACHE)
-  set(veccore ON CACHE BOOL "Enabled because builtin_veccore requested (${veccore_description})" FORCE)
-elseif(veccore)
-  if(vc)
-    set(VecCore_COMPONENTS Vc)
-  endif()
-  if(fail-on-missing)
-    find_package(VecCore 0.4.2 CONFIG QUIET REQUIRED COMPONENTS ${VecCore_COMPONENTS})
-  else()
-    find_package(VecCore 0.4.2 CONFIG QUIET COMPONENTS ${VecCore_COMPONENTS})
-    if(NOT VecCore_FOUND)
-      ROOT_CHECK_CONNECTION("veccore=OFF")
-      if(NO_CONNECTION)
-        message(STATUS "VecCore not found and no internet connection, disabling the 'veccore' option")
-        set(veccore OFF CACHE BOOL "Disabled because not found and No internet connection" FORCE)
-      else()
-        message(STATUS "VecCore not found, switching on 'builtin_veccore' option.")
-        set(builtin_veccore ON CACHE BOOL "Enabled because veccore requested and not found externally (${builtin_veccore_description})" FORCE)
-      endif()
-    endif()
-  endif()
-  if(VecCore_FOUND)
-      set_property(DIRECTORY APPEND PROPERTY INCLUDE_DIRECTORIES ${VecCore_INCLUDE_DIRS})
-  endif()
-endif()
-
-if(builtin_veccore)
-  ROOT_CHECK_CONNECTION_AND_DISABLE_OPTION("builtin_veccore")
-endif()
-
-if(builtin_veccore)
-  set(VecCore_VERSION "0.8.2")
-  set(VecCore_PROJECT "VecCore-${VecCore_VERSION}")
-  set(VecCore_SRC_URI "${lcgpackages}/${VecCore_PROJECT}.tar.gz")
-  set(VecCore_DESTDIR "${CMAKE_BINARY_DIR}/externals")
-  set(VecCore_ROOTDIR "${VecCore_DESTDIR}/${CMAKE_INSTALL_PREFIX}")
-
-  ExternalProject_Add(VECCORE
-    URL     ${VecCore_SRC_URI}
-    URL_HASH SHA256=1268bca92acf00acd9775f1e79a2da7b1d902733d17e283e0dd5e02c41ac9666
-    BUILD_IN_SOURCE 0
-    LOG_DOWNLOAD 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1 LOG_OUTPUT_ON_FAILURE 1
-    CMAKE_ARGS -G ${CMAKE_GENERATOR}
-               -DBUILD_TESTING=OFF
-               -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
-               -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
-               -DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}
-               -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-               -DCMAKE_CXX_FLAGS=${ROOT_EXTERNAL_CXX_FLAGS}
-               -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
-    INSTALL_COMMAND env DESTDIR=${VecCore_DESTDIR} ${CMAKE_COMMAND} --build . --target install
-    TIMEOUT 600
-  )
-
-  set(VECCORE_TARGET VecCore)
-  set(VecCore_LIBRARIES VecCore)
-  list(APPEND VecCore_INCLUDE_DIRS ${VecCore_ROOTDIR}/include)
-
-  add_library(VecCore INTERFACE)
-  target_include_directories(VecCore SYSTEM INTERFACE $<BUILD_INTERFACE:${VecCore_ROOTDIR}/include>)
-  add_dependencies(VecCore VECCORE)
-
-  if (Vc_FOUND)
-    set(VecCore_Vc_FOUND True)
-    set(VecCore_Vc_DEFINITIONS -DVECCORE_ENABLE_VC)
-    set(VecCore_Vc_INCLUDE_DIR ${Vc_INCLUDE_DIR})
-    set(VecCore_Vc_LIBRARIES ${Vc_LIBRARIES})
-
-    set(VecCore_DEFINITIONS ${VecCore_Vc_DEFINITIONS})
-    list(APPEND VecCore_INCLUDE_DIRS ${VecCore_Vc_INCLUDE_DIR})
-    set(VecCore_LIBRARIES ${VecCore_LIBRARIES} ${Vc_LIBRARIES})
-    target_link_libraries(VecCore INTERFACE ${Vc_LIBRARIES})
-  endif()
-
-  find_package_handle_standard_args(VecCore
-    FOUND_VAR VecCore_FOUND
-    REQUIRED_VARS VecCore_INCLUDE_DIRS VecCore_LIBRARIES
-    VERSION_VAR VecCore_VERSION)
-
-  # FIXME: This is a workaround to let ROOT find the headers at runtime if
-  # they are in the build directory. This is necessary until we decide how to
-  # treat externals with headers used by ROOT
-  if(NOT EXISTS ${CMAKE_BINARY_DIR}/include/VecCore)
-    if (NOT EXISTS ${CMAKE_BINARY_DIR}/include)
-      execute_process(COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/include)
-    endif()
-    execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink
-      ${VecCore_ROOTDIR}/include/VecCore ${CMAKE_BINARY_DIR}/include/VecCore)
-  endif()
-  # end of workaround
-
-  install(DIRECTORY ${VecCore_ROOTDIR}/ DESTINATION ".")
-endif()
-
 if(builtin_vdt)
   ROOT_CHECK_CONNECTION_AND_DISABLE_OPTION("builtin_vdt")
 endif()
@@ -1626,12 +1213,6 @@ endif()
 if (vecgeom)
   message(STATUS "Looking for VecGeom")
   find_package(VecGeom 1.2 CONFIG)
-  if(builtin_veccore)
-    message(WARNING "ROOT must be built against the VecCore installation that was used to build VecGeom; builtin_veccore cannot be used. Option VecGeom will be disabled.")
-    set(vecgeom OFF CACHE BOOL "Disabled because non-builtin VecGeom specified but its VecCore cannot be found" FORCE)
-  elseif(builtin_veccore AND fail-on-missing)
-    message(SEND_ERROR "ROOT must be built against the VecCore installation that was used to build VecGeom; builtin_veccore cannot be used. Ensure that builtin_veccore option is OFF.")
-  endif()
   if(NOT VecGeom_FOUND )
     if(fail-on-missing)
       message(SEND_ERROR "VecGeom not found. Ensure that the installation of VecGeom is in the CMAKE_PREFIX_PATH")
@@ -1803,13 +1384,6 @@ if(tmva)
     elseif(NOT Python3_NumPy_FOUND OR NOT Python3_Development_FOUND)
       message(STATUS "TMVA: Numpy or Python development package not found for python ${Python3_EXECUTABLE}. Switching off tmva-pymva option")
       set(tmva-pymva OFF CACHE BOOL "Disabled because Numpy or Python development package were not found (${tmva-pymva_description})" FORCE)
-    endif()
-    if(testing)
-      message(STATUS "Looking for BLAS as an optional testing dependency of PyMVA")
-      find_package(BLAS)
-      if(NOT BLAS_FOUND)
-        message(WARNING "BLAS not found: PyMVA will not be fully tested")
-      endif()
     endif()
   endif()
   if (R_FOUND)
@@ -2044,7 +1618,7 @@ if (builtin_gtest)
     googletest
     GIT_REPOSITORY https://github.com/google/googletest.git
     GIT_SHALLOW 1
-    GIT_TAG release-1.12.1
+    GIT_TAG v1.17.0
     UPDATE_COMMAND ""
     # # Force separate output paths for debug and release builds to allow easy
     # # identification of correct lib in subsequent TARGET_LINK_LIBRARIES commands
@@ -2157,8 +1731,8 @@ if(webgui)
   endif()
   ExternalProject_Add(
     RENDERCORE
-    URL ${CMAKE_SOURCE_DIR}/builtins/rendercore/RenderCore-1.7.tar.gz
-    URL_HASH SHA256=46cf6171ae0e16ba2f99789daaeb202146072af874ea530f06a0099c66c3e9b1
+    URL ${CMAKE_SOURCE_DIR}/builtins/rendercore/RenderCore-1.8.tar.gz
+    URL_HASH SHA256=2ab84800ec1aaf36671e463a09e3befbe97b06b2547f97ec05fe16ef1351c79a
     CONFIGURE_COMMAND ""
     BUILD_COMMAND ""
     INSTALL_COMMAND ""
@@ -2224,6 +1798,22 @@ if(NOT ROOT_HAVE_NATIVE_CXX_FILESYSTEM)
   if(NOT ROOT_NEED_STDCXXFS)
     message(FATAL_ERROR "Could not determine how to use C++17 <filesystem>")
   endif()
+endif()
+
+#------------------------------------------------------------------------------------
+# Check if std::experimental::simd is available for vectorized TFormula and
+# TMath features.
+if(WIN32 OR APPLE OR CMAKE_CXX_STANDARD LESS 20)
+  # Missing value means not available.
+  set(ROOT_HAVE_EXPERIMENTAL_SIMD CACHE INTERNAL "Test ROOT_HAVE_EXPERIMENTAL_SIMD")
+else()
+  check_cxx_source_compiles("
+      #include <experimental/simd>
+      int main() {
+          std::experimental::native_simd<int> v;
+          return 0;
+      }
+  " ROOT_HAVE_EXPERIMENTAL_SIMD)
 endif()
 
 #------------------------------------------------------------------------------------

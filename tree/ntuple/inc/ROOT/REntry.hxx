@@ -34,6 +34,10 @@ namespace ROOT {
 class RNTupleFillContext;
 class RNTupleReader;
 
+namespace Experimental::Internal {
+struct RNTupleAttrEntry;
+}
+
 // clang-format off
 /**
 \class ROOT::REntry
@@ -48,6 +52,7 @@ class REntry {
    friend class RNTupleFillContext;
    friend class RNTupleModel;
    friend class RNTupleReader;
+   friend struct Experimental::Internal::RNTupleAttrEntry;
 
 private:
    /// The entry must be linked to a specific model, identified by a model ID
@@ -239,6 +244,8 @@ public:
    }
 
    const std::string &GetTypeName(std::string_view fieldName) const { return GetTypeName(GetToken(fieldName)); }
+
+   bool HasField(std::string_view fieldName) const { return fFieldName2Token.count(std::string(fieldName)) > 0; }
 
    std::uint64_t GetModelId() const { return fModelId; }
    std::uint64_t GetSchemaId() const { return fSchemaId; }

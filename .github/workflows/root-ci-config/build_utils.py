@@ -168,6 +168,8 @@ def die(code: int = 1, msg: str = "") -> None:
 def load_config(filename) -> dict:
     """Loads cmake options from a file to a dictionary"""
 
+    print(f"Loading configuration from file {filename}")
+
     options = {}
 
     try:
@@ -189,9 +191,6 @@ def load_config(filename) -> dict:
                key = split_line[0]
                val = split_line[1]+'='+split_line[2]
 
-            if val.lower() in ["on", "off"]:
-                val = val.lower()
-
             options[key] = val
 
     return options
@@ -204,6 +203,7 @@ def cmake_options_from_dict(config: Dict[str, str]) -> str:
        example: {"builtin_xrootd"="on", "alien"="on"}
                         ->
                  '"-Dalien=on" -Dbuiltin_xrootd=on"'
+       The key CMAKE_GENERATOR is used to set the CMake generator.
     """
 
     if not config:
@@ -211,12 +211,21 @@ def cmake_options_from_dict(config: Dict[str, str]) -> str:
 
     output = []
 
+    cmake_generator = None
     for key, value in config.items():
-        output.append(f'"-D{key}={value}"')
+        if key == "CMAKE_GENERATOR":
+            cmake_generator = value
+        else:
+            value_upper = value.upper()
+            value = value_upper if value_upper in ["YES", "NO"] else value
+            output.append(f'"-D{key}={value}"')
 
     output.sort()
+    if cmake_generator:
+        output.append(f'"-G{cmake_generator}"')
+    cmake_options = ' '.join(output)
 
-    return ' '.join(output)
+    return cmake_options
 
 def calc_options_hash(options: str) -> str:
     """Calculate the hash of the options string. If "march=native" is in the

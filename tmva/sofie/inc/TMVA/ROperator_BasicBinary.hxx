@@ -11,13 +11,7 @@ namespace TMVA {
 namespace Experimental {
 namespace SOFIE {
 
-enum EBasicBinaryOperator {
-   Add,
-   Sub,
-   Mul,
-   Div,
-   Pow
-};
+enum EBasicBinaryOperator { Add, Sub, Mul, Div, Pow, Mod, FMod };
 
 template <typename T, EBasicBinaryOperator Op1>
 struct BinaryOperatorTrait {};
@@ -55,6 +49,18 @@ struct BinaryOperatorTrait<T, Pow> {
    static const std::string Name() { return "Pow"; }
    static std::string Op(const std::string &t1, const std::string t2) { return "std::pow(" + t1 + "," + t2 + ")"; }
    static T Func(T t1, T t2) { return std::pow(t1, t2); }
+};
+template <typename T>
+struct BinaryOperatorTrait<T, Mod> {
+   static const std::string Name() { return "Mod"; }
+   static std::string Op(const std::string & t1, const std::string t2) { return "(" + t1 + " % " + t2 + ")"; }
+   static T Func (T t1, T t2) { return std::pow(t1,t2);}
+};
+template <typename T>
+struct BinaryOperatorTrait<T, FMod> {
+   static const std::string Name() { return "FMod"; }
+   static std::string Op(const std::string & t1, const std::string t2) { return "std::fmod(" + t1 + "," + t2 + ")"; }
+   static T Func (T t1, T t2) { return std::pow(t1,t2);}
 };
 
 template <typename T, EBasicBinaryOperator Op>
@@ -121,11 +127,11 @@ public:
       }
       if (dynamicInputs & 1 && model.Verbose())
          std::cout << BinaryOperatorTrait<T, Op>::Name() << " : input " << fNA << " is dynamic "
-                   << ConvertShapeToString(fDimShapeA) << "  ";
+                   << ConvertDimShapeToString(fDimShapeA) << std::endl;
       if (dynamicInputs & 2 && model.Verbose())
          std::cout << BinaryOperatorTrait<T, Op>::Name() << " : input " << fNB << " is dynamic "
-                   << ConvertShapeToString(fDimShapeB) << "  ";
-      std::cout << std::endl;
+                   << ConvertDimShapeToString(fDimShapeB) << std::endl;
+
       // check if need to broadcast at initialization time if shapes are known and different
       // (we could broadcast the tensor tensor to maximum values of dynamic shapes - to be done)
       // case of known shapes
@@ -145,7 +151,7 @@ public:
                   fNBroadcastedA = "Broadcasted" + fNA + "to" + fNY;
                   auto data = model.GetInitializedTensorData(fNA);
                   std::shared_ptr<void> broadcastedData(
-                     UTILITY::UnidirectionalBroadcast<T>(static_cast<T *>(data.get()), fShapeA, fShapeY),
+                     UTILITY::UnidirectionalBroadcast(static_cast<T *>(data.get()), fShapeA, fShapeY),
                      std::default_delete<T[]>());
                   if (model.Verbose())
                      std::cout << "broadcasted data A " << ConvertShapeToString(fShapeY) << " : "
@@ -166,7 +172,7 @@ public:
                                << ConvertValuesToString(ConvertShapeToLength(fShapeB), static_cast<T *>(data.get()))
                                << std::endl;
                   std::shared_ptr<void> broadcastedData(
-                     UTILITY::UnidirectionalBroadcast<T>(static_cast<T *>(data.get()), fShapeB, fShapeY),
+                     UTILITY::UnidirectionalBroadcast(static_cast<T *>(data.get()), fShapeB, fShapeY),
                      std::default_delete<T[]>());
                   // do not update tensor B but add broadcasted one (since it can be input to some other operators)
                   if (model.Verbose())
@@ -192,7 +198,7 @@ public:
                dataY[i] = BinaryOperatorTrait<T, Op>::Func(dataA[i], dataB[i]);
             }
             model.AddConstantTensor<T>(fNY, fShapeY, dataY.data());
-            // flag tensors to not be written in the weight file
+            // flag tensors to not be written in the generated code or weight file
             model.SetNotWritableInitializedTensor(nameA);
             model.SetNotWritableInitializedTensor(nameB);
             fIsOutputConstant = true;
@@ -253,8 +259,8 @@ public:
 
          model.AddIntermediateTensor(fNY, model.GetTensorType(fNA), fDimShapeY);
          if (model.Verbose()) {
-            std::cout << BinaryOperatorTrait<T, Op>::Name() << " : " << ConvertShapeToString(fDimShapeA) << " , "
-                      << ConvertShapeToString(fDimShapeB) << " --> " << ConvertShapeToString(fDimShapeY) << std::endl;
+            std::cout << BinaryOperatorTrait<T, Op>::Name() << " : " << ConvertDimShapeToString(fDimShapeA) << " , "
+                      << ConvertDimShapeToString(fDimShapeB) << " --> " << ConvertDimShapeToString(fDimShapeY) << std::endl;
          }
       }
    }

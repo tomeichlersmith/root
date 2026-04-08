@@ -200,7 +200,7 @@ Bool_t TSystem::Init()
    fBuildNode     = BUILD_NODE;
    fFlagsDebug    = CXXDEBUG;
    fFlagsOpt      = CXXOPT;
-   fIncludePath   = INCLUDEPATH;
+   // fIncludePath is set in TROOT::InitSystem()
    fLinkedLibs    = LINKEDLIBS;
    fSoExt         = SOEXT;
    fObjExt        = OBJEXT;
@@ -2583,11 +2583,31 @@ static void R__WriteDependencyFile(const TString & build_loc, const TString &dep
    // Generate the dependency via standard output, not searching the
    // standard include directories,
 
+   bool needToUnlinkTempFile = false;
 #ifndef WIN32
    const char * stderrfile = "/dev/null";
 #else
-   TString stderrfile= "stderr.tmp";
-   gSystem->PrependPathName(build_loc, stderrfile);
+   // Determine the null device based on the shell in use.
+   // COMSPEC unset or pointing to cmd.exe -> NUL
+   // COMSPEC pointing to powershell       -> $null
+   // Anything else (e.g. bash/sh on Windows) -> `depfilename`.stderr.tmp
+   TString stderrfile;
+   const char *comspec = gSystem->Getenv("COMSPEC");
+   if (!comspec || !comspec[0]) {
+      stderrfile = "NUL";
+   } else {
+      TString comspecStr(comspec);
+      comspecStr.ToLower();
+      if (comspecStr.EndsWith("cmd.exe")) {
+         stderrfile = "NUL";
+      } else if (comspecStr.Contains("powershell.exe")) {
+         stderrfile = "$null";
+      } else {
+         needToUnlinkTempFile = true;
+         stderrfile = depfilename + ".stderr.tmp";
+         gSystem->PrependPathName(build_loc, stderrfile);
+      }
+   }
 #endif
    TString bakdepfilename = depfilename + ".bak";
 
@@ -2711,9 +2731,10 @@ static void R__WriteDependencyFile(const TString & build_loc, const TString &dep
       ::Warning("ACLiC","Failed to generate the dependency file for %s",
                 library.Data());
    } else {
-#ifdef WIN32
-      gSystem->Unlink(stderrfile);
-#endif
+      if (needToUnlinkTempFile) {
+         // Remove the temporary stderr file if it was created.
+         gSystem->Unlink(stderrfile);
+      }
       gSystem->Unlink(bakdepfilename);
    }
 }
@@ -3736,6 +3757,12 @@ int TSystem::CompileMacro(const char *filename, Option_t *opt,
    cmd.ReplaceAll("\"$BuildDir","$BuildDir");
    cmd.ReplaceAll("$BuildDir","\"$BuildDir\"");
    cmd.ReplaceAll("$BuildDir",build_loc);
+   // Add relevant directories to RPATH:
+   // - Directory with all the ROOT libraries.
+   // - Directory where this shared library is being created. This enables creating multiple
+   //   libraries via ACLiC in the same session and have them depend on each other without
+   //   the need to set further environment variables.
+   cmd.ReplaceAll("$RPath", "-Wl,-rpath," + gROOT->GetSharedLibDir() + " -Wl,-rpath," + build_loc);
    TString optdebFlags;
    if (mode & kDebug)
       optdebFlags = fFlagsDebug + " ";
@@ -4133,7 +4160,7 @@ void TSystem::SetMakeExe(const char *directives)
 /// construct should be avoided. In particular this description can contain
 /// environment variables, like $ROOTSYS (or %ROOTSYS% on windows).
 /// ~~~ {.cpp}
-/// Five special variables will be expanded before execution:
+/// The following special variables will be expanded before execution:
 ///   Variable name       Expands to
 ///   -------------       ----------
 ///   $SourceFiles        Name of source files to be compiled
@@ -4142,6 +4169,7 @@ void TSystem::SetMakeExe(const char *directives)
 ///   $BuildDir           Directory where the files will be created
 ///   $IncludePath        value of fIncludePath
 ///   $LinkedLibs         value of fLinkedLibs
+///   $RPath              ROOT's library directory is added as -rpath
 ///   $DepLibs            libraries on which this library depends on
 ///   $ObjectFiles        Name of source files to be compiler with
 ///                       their extension changed to .o or .obj
@@ -4155,10 +4183,11 @@ void TSystem::SetMakeExe(const char *directives)
 ///  --no_exceptions --signed_chars --display_error_number
 ///  --diag_suppress 68 -o $SharedLib");
 ///
-/// gSystem->setMakeSharedLib(
+/// // Or adding an rpath to the generated libraries (ROOT's rpath is inserted automatically into $RPath):
+/// gSystem->SetMakeSharedLib(
 /// "Cxx $IncludePath -c $SourceFile;
 ///  ld  -L/usr/lib/cmplrs/cxx -rpath /usr/lib/cmplrs/cxx -expect_unresolved
-///  \$Opt -shared /usr/lib/cmplrs/cc/crt0.o /usr/lib/cmplrs/cxx/_main.o
+///  \$Opt \$RPath -shared /usr/lib/cmplrs/cc/crt0.o /usr/lib/cmplrs/cxx/_main.o
 ///  -o $SharedLib $ObjectFile -lcxxstd -lcxx -lexc -lots -lc"
 ///
 /// gSystem->SetMakeSharedLib(

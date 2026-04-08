@@ -227,16 +227,35 @@ if(ROOT_NEED_STDCXXFS)
     target_link_libraries(Core PRIVATE stdc++fs)
 endif()
 
-# This code about the LIB_CORE_NAME define is important for TROOT::GetLibDir()
-get_target_property(core_prefix Core PREFIX)
-get_target_property(core_suffix Core SUFFIX)
-get_target_property(core_soversion Core SOVERSION)
-if(core_soversion)
-    set(full_core_filename "${core_prefix}Core${core_suffix}.${core_soversion}")
+# This code about the LIB_CORE_NAME define is important for TROOT::GetSharedLibDir()
+# On Linux, dl_iterate_phdr reports loaded libraries by their SONAME
+# (e.g. libCore.so.6.38), not their full filename (libCore.so.6.38.02).
+# On macOS, _dyld_get_image_name returns the actual filename.
+# LIB_CORE_NAME must match what the dynamic linker reports.
+if(soversion AND NOT APPLE)
+  set(full_core_filename $<TARGET_SONAME_FILE_NAME:Core>)
 else()
-    set(full_core_filename "${core_prefix}Core${core_suffix}")
+  set(full_core_filename $<TARGET_FILE_NAME:Core>)
 endif()
-target_compile_options(Core PRIVATE -DLIB_CORE_NAME=${full_core_filename})
+
+# Absolue CMAKE_INSTALL_<dir> paths are discouraged in CMake, but some
+# packagers use them anyway. So we support it.
+if(IS_ABSOLUTE ${CMAKE_INSTALL_INCLUDEDIR})
+  set(install_lib_to_include "${CMAKE_INSTALL_INCLUDEDIR}")
+else()
+  if(IS_ABSOLUTE ${CMAKE_INSTALL_LIBDIR})
+    set(libdir "${CMAKE_INSTALL_LIBDIR}")
+  else()
+    set(libdir "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}")
+  endif()
+  file(RELATIVE_PATH install_lib_to_include "${libdir}" "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_INCLUDEDIR}")
+  unset(libdir)
+endif()
+
+target_compile_options(Core PRIVATE -DLIB_CORE_NAME=${full_core_filename}
+                                    -DINSTALL_LIB_TO_INCLUDE="${install_lib_to_include}"
+)
+add_dependencies(Core ensure_build_tree_marker)
 
 if(PCRE2_FOUND)
   target_link_libraries(Core PRIVATE PCRE2::PCRE2)
